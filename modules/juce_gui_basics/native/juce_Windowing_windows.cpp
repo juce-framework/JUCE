@@ -5054,11 +5054,11 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HWNDComponentPeer)
 };
 
-extern bool juce_isRunningInWine();
+extern bool juce_shouldAvoidDirect2DUnderWine();
 
 ComponentPeer* Component::createNewPeer (const DesktopWindowOptions& options)
 {
-    const auto renderer = juce_isRunningInWine() ? 0 : 1;
+    const auto renderer = juce_shouldAvoidDirect2DUnderWine() ? 0 : 1;
     return new HWNDComponentPeer { *this, options.getStyleFlags(), options.getAssociatedComponent(),
                                    (HWND) options.getParentHWND(), false, renderer };
 }
