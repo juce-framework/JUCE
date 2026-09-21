@@ -59,17 +59,9 @@ AudioSubsectionReader::~AudioSubsectionReader()
 }
 
 //==============================================================================
-bool AudioSubsectionReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                         int64 startSampleInFile, int numSamples)
+bool AudioSubsectionReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
 {
-    clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                       startSampleInFile, numSamples, length);
-
-    if (numSamples <= 0)
-        return true;
-
-    return source->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                startSampleInFile + startSample, numSamples);
+    return source->readSampleData (destChannels, startSampleInFile + startSample);
 }
 
 void AudioSubsectionReader::readMaxLevels (int64 startSampleInFile, int64 numSamples, Range<float>* results, int numChannelsToRead)

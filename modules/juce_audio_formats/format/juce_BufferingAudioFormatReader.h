@@ -64,7 +64,7 @@ public:
 
     ~BufferingAudioReader() override;
 
-    /** Sets a number of milliseconds that the reader can block for in its readSamples()
+    /** Sets a number of milliseconds that the reader can block for in its readSampleData()
         method before giving up and returning silence.
 
         A value of less that 0 means "wait forever". The default timeout is 0.
@@ -72,8 +72,7 @@ public:
     void setReadTimeout (int timeoutMilliseconds) noexcept;
 
     //==============================================================================
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override;
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override;
 
 private:
     struct BufferedBlock
@@ -82,6 +81,7 @@ private:
 
         Range<int64> range;
         AudioBuffer<float> buffer;
+        AudioBuffer<double> doubleBuffer;
         bool allSamplesRead = false;
     };
 
@@ -99,6 +99,8 @@ private:
 
     CriticalSection lock;
     OwnedArray<BufferedBlock> blocks;
+    std::vector<const float*> floatChannelPointers;
+    std::vector<const double*> doubleChannelPointers;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BufferingAudioReader)
 };

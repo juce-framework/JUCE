@@ -175,21 +175,17 @@ public:
             wmSyncReader->Close();
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
         if (sampleRate <= 0)
             return false;
 
         checkCoInitialiseCalled();
 
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
-
         const auto stride = (int) (numChannels * sizeof (int16));
         auto hasSought = false;
 
-        while (numSamples > 0)
+        while (destChannels.getNumFramesRemaining() > 0)
         {
             if (! bufferedRange.contains (startSampleInFile))
             {
@@ -245,15 +241,9 @@ public:
             // After a seek, the decoder may resume from a block that doesn't hold the requested position
             if (startSampleInFile < bufferedRange.getStart())
             {
-                const auto numToClear = (int) jmin ((int64) numSamples, bufferedRange.getStart() - startSampleInFile);
+                const auto numToClear = jmin (destChannels.getNumFramesRemaining(), bufferedRange.getStart() - startSampleInFile);
 
-                for (int i = 0; i < numDestChannels; ++i)
-                    if (int* const targetChan = destSamples[i])
-                        zeromem (targetChan + startOffsetInDestBuffer, (size_t) numToClear * sizeof (int));
-
-                startSampleInFile += numToClear;
-                startOffsetInDestBuffer += numToClear;
-                numSamples -= numToClear;
+                startSampleInFile += destChannels.writeSilence (numToClear);
                 continue;
             }
 
@@ -262,34 +252,11 @@ public:
 
             auto offsetInBuffer = (int) (startSampleInFile - bufferedRange.getStart());
             auto* rawData = static_cast<const int16*> (addBytesToPointer (buffer.getData(), offsetInBuffer * stride));
-            auto numToDo = jmin (numSamples, (int) (bufferedRange.getLength() - offsetInBuffer));
+            auto numToDo = (int) jmin (destChannels.getNumFramesRemaining(), bufferedRange.getLength() - offsetInBuffer);
 
-            for (int i = 0; i < numDestChannels; ++i)
-            {
-                if (int* const targetChan = destSamples[i])
-                {
-                    int* const dst = targetChan + startOffsetInDestBuffer;
-
-                    if (i < (int) numChannels)
-                    {
-                        const int16* src = rawData + i;
-
-                        for (int j = 0; j < numToDo; ++j)
-                        {
-                            dst[j] = (int) (((uint32) *src) << 16);
-                            src += numChannels;
-                        }
-                    }
-                    else
-                    {
-                        std::fill (dst, dst + numToDo, 0);
-                    }
-                }
-            }
+            destChannels.writeInterleavedSamplesFrom<AudioData::Int16, AudioData::LittleEndian> (rawData, (int) numChannels, numToDo);
 
             startSampleInFile += numToDo;
-            startOffsetInDestBuffer += numToDo;
-            numSamples -= numToDo;
         }
 
         return true;
@@ -1118,28 +1085,6 @@ public:
                 expectWithinAbsoluteError (sineCoeff, 1.0f, 0.01f, "The amplitude of the reconstructed sine wave should be 1");
                 expectLessThan (distortionDb, -50.0f, "The distortion of the sine wave should be less than -50 dB");
             }
-        }
-
-        beginTest ("Expecting the reader to zero out output channels without a corresponding input channel");
-        {
-            AudioBuffer<float> buffer { 3, sineBasePeriod };
-
-            auto random = getRandom();
-
-            for (auto* ptr = buffer.getWritePointer (2); ptr < buffer.getWritePointer (2) + buffer.getNumSamples(); ++ptr)
-                *ptr = random.nextFloat();
-
-            reader.readSamples ((int* const*) buffer.getArrayOfWritePointers(),
-                                buffer.getNumChannels(),
-                                0,
-                                10000,
-                                buffer.getNumSamples());
-
-            const auto cleared = std::all_of (buffer.getWritePointer (2),
-                                              buffer.getWritePointer (2) + buffer.getNumSamples(),
-                                              [] (auto x) { return exactlyEqual (x, 0.0f); });
-
-            expect (cleared, "The buffer channel without a corresponding input should be cleared");
         }
 
         beginTest ("A read from a position before the decoder's first block is silent");

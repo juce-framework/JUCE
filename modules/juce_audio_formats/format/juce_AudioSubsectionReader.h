@@ -75,8 +75,7 @@ public:
 
 
     //==============================================================================
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override;
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override;
 
     void readMaxLevels (int64 startSample, int64 numSamples,
                         Range<float>* results, int numChannelsToRead) override;

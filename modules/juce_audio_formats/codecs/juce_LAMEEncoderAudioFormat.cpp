@@ -106,9 +106,9 @@ public:
         }
     }
 
-    bool write (const int** samplesToWrite, int numSamples)
+    bool writeSampleData (ConstChannelsSlice& source) override
     {
-        return writer != nullptr && writer->write (samplesToWrite, numSamples);
+        return writer != nullptr && writer->writeSampleData (source);
     }
 
 private:

@@ -106,28 +106,20 @@ public:
         reservoir.setSize ((int) numChannels, 2 * (int) info.max_blocksize, false, false, true);
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
         if (! ok)
             return false;
 
         const auto getBufferedRange = [this] { return bufferedRange; };
 
-        const auto readFromReservoir = [this, &destSamples, &numDestChannels, &startOffsetInDestBuffer, &startSampleInFile] (const Range<int64> rangeToRead)
+        const auto readFromReservoir = [this, &destChannels] (const Range<int64> rangeToRead)
         {
-            const auto bufferIndices = rangeToRead - bufferedRange.getStart();
-            const auto writePos = (int64) startOffsetInDestBuffer + (rangeToRead.getStart() - startSampleInFile);
-
-            for (int i = jmin (numDestChannels, reservoir.getNumChannels()); --i >= 0;)
-            {
-                if (destSamples[i] != nullptr)
-                {
-                    memcpy (destSamples[i] + writePos,
-                            reservoir.getReadPointer (i) + bufferIndices.getStart(),
-                            (size_t) bufferIndices.getLength() * sizeof (int));
-                }
-            }
+            destChannels.writeSamplesFrom (ConstChannelsSlice { Span<const int* const> (reinterpret_cast<const int* const*> (reservoir.getArrayOfReadPointers()),
+                                                                                        (size_t) reservoir.getNumChannels()),
+                                                                reservoir.getNumSamples() }
+                .advanced (rangeToRead.getStart() - bufferedRange.getStart())
+                .withClampedLengthInFrames (rangeToRead.getLength()));
         };
 
         const auto fillReservoir = [this] (const int64 requestedStart)
@@ -163,16 +155,10 @@ public:
                 readNextFrame();
         };
 
-        const auto remainingSamples = Reservoir::doBufferedRead (Range<int64> { startSampleInFile, startSampleInFile + numSamples },
-                                                                 getBufferedRange,
-                                                                 readFromReservoir,
-                                                                 fillReservoir);
-
-        if (! remainingSamples.isEmpty())
-            for (int i = numDestChannels; --i >= 0;)
-                if (destSamples[i] != nullptr)
-                    zeromem (destSamples[i] + startOffsetInDestBuffer + (remainingSamples.getStart() - startSampleInFile),
-                             (size_t) remainingSamples.getLength() * sizeof (int));
+        Reservoir::doBufferedRead (Range<int64> { startSampleInFile, startSampleInFile + destChannels.getNumFramesRemaining() },
+                                   getBufferedRange,
+                                   readFromReservoir,
+                                   fillReservoir);
 
         return true;
     }
@@ -314,36 +300,27 @@ public:
     }
 
     //==============================================================================
-    bool write (const int** samplesToWrite, int numSamples) override
+    bool writeSampleData (ConstChannelsSlice& source) override
     {
         if (! ok)
             return false;
 
-        HeapBlock<int*> channels;
-        HeapBlock<int> temp;
-        auto bitsToShift = 32 - (int) bitsPerSample;
+        const auto numSamples = (int) source.getNumFramesRemaining();
+        const auto numSamplesPerChannel = (size_t) numSamples;
 
-        if (bitsToShift > 0)
-        {
-            temp.malloc (numChannels * (size_t) numSamples);
-            channels.calloc (numChannels + 1);
+        writeBuffer.resize (numChannels * numSamplesPerChannel);
+        writeChannels.resize (numChannels);
 
-            for (unsigned int i = 0; i < numChannels; ++i)
-            {
-                if (samplesToWrite[i] == nullptr)
-                    break;
+        for (auto [index, channel] : enumerate (writeChannels, size_t{}))
+            channel = writeBuffer.data() + index * numSamplesPerChannel;
 
-                auto* destData = temp.get() + i * (size_t) numSamples;
-                channels[i] = destData;
+        source.readSamplesInto ({ Span<int* const> (writeChannels.data(), writeChannels.size()), numSamples });
 
-                for (int j = 0; j < numSamples; ++j)
-                    destData[j] = (samplesToWrite[i][j] >> bitsToShift);
-            }
+        if (const auto bitsToShift = 32 - (int) bitsPerSample; bitsToShift > 0)
+            for (auto& sample : writeBuffer)
+                sample >>= bitsToShift;
 
-            samplesToWrite = const_cast<const int**> (channels.get());
-        }
-
-        return FLAC__stream_encoder_process (encoder, (const FLAC__int32**) samplesToWrite, (unsigned) numSamples) != 0;
+        return FLAC__stream_encoder_process (encoder, (const FLAC__int32**) writeChannels.data(), (unsigned) numSamples) != 0;
     }
 
     bool writeData (const void* const data, const int size) const
@@ -428,6 +405,8 @@ public:
 private:
     FLAC__StreamEncoder* encoder;
     int64 streamStartPos;
+    std::vector<int> writeBuffer;
+    std::vector<int*> writeChannels;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlacWriter)
 };

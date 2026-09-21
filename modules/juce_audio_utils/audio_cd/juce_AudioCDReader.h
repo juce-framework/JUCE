@@ -77,8 +77,7 @@ public:
     ~AudioCDReader() override;
 
     /** Implementation of the AudioFormatReader method. */
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override;
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override;
 
     /** Checks whether the CD has been removed from the drive. */
     bool isCDStillPresent() const;

@@ -35,6 +35,11 @@
 namespace juce
 {
 
+static bool requiresDoublePrecision (const AudioFormatReader& reader)
+{
+    return reader.bitsPerSample > 32 || (reader.bitsPerSample > 24 && ! reader.usesFloatingPointData);
+}
+
 BufferingAudioReader::BufferingAudioReader (AudioFormatReader* sourceReader,
                                             TimeSliceThread& timeSliceThread,
                                             int samplesToBuffer)
@@ -46,8 +51,11 @@ BufferingAudioReader::BufferingAudioReader (AudioFormatReader* sourceReader,
     lengthInSamples       = source->lengthInSamples;
     numChannels           = source->numChannels;
     metadataValues        = source->metadataValues;
-    bitsPerSample         = 32;
+    bitsPerSample         = requiresDoublePrecision (*source) ? 64 : 32;
     usesFloatingPointData = true;
+
+    floatChannelPointers.resize (numChannels);
+    doubleChannelPointers.resize (numChannels);
 
     timeSliceThread.addTimeSliceClient (this);
 }
@@ -62,41 +70,43 @@ void BufferingAudioReader::setReadTimeout (int timeoutMilliseconds) noexcept
     timeoutMs = timeoutMilliseconds;
 }
 
-bool BufferingAudioReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                        int64 startSampleInFile, int numSamples)
+template <typename SampleType>
+static void writeBufferedSamples (ChannelsSlice& dest,
+                                  const AudioBuffer<SampleType>& buffer,
+                                  std::vector<const SampleType*>& channels,
+                                  int offset,
+                                  int numSamples)
+{
+    jassert ((int) channels.size() == buffer.getNumChannels());
+
+    for (auto [index, channel] : enumerate (channels, int{}))
+        channel = buffer.getReadPointer (index, offset);
+
+    dest.writeSamplesFrom ({ Span<const SampleType* const> (channels.data(), channels.size()), numSamples });
+}
+
+bool BufferingAudioReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
 {
     auto startTime = Time::getMillisecondCounter();
-    clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                       startSampleInFile, numSamples, lengthInSamples);
 
     const ScopedLock sl (lock);
     nextReadPosition = startSampleInFile;
 
     bool allSamplesRead = true;
 
-    while (numSamples > 0)
+    while (destChannels.getNumFramesRemaining() > 0)
     {
         if (auto block = getBlockContaining (startSampleInFile))
         {
             auto offset = (int) (startSampleInFile - block->range.getStart());
-            auto numToDo = jmin (numSamples, (int) (block->range.getEnd() - startSampleInFile));
+            auto numToDo = (int) jmin (destChannels.getNumFramesRemaining(), block->range.getEnd() - startSampleInFile);
 
-            for (int j = 0; j < numDestChannels; ++j)
-            {
-                if (auto* dest = (float*) destSamples[j])
-                {
-                    dest += startOffsetInDestBuffer;
+            if (requiresDoublePrecision (*source))
+                writeBufferedSamples (destChannels, block->doubleBuffer, doubleChannelPointers, offset, numToDo);
+            else
+                writeBufferedSamples (destChannels, block->buffer, floatChannelPointers, offset, numToDo);
 
-                    if (j < (int) numChannels)
-                        FloatVectorOperations::copy (dest, block->buffer.getReadPointer (j, offset), numToDo);
-                    else
-                        FloatVectorOperations::clear (dest, numToDo);
-                }
-            }
-
-            startOffsetInDestBuffer += numToDo;
             startSampleInFile += numToDo;
-            numSamples -= numToDo;
 
             allSamplesRead = allSamplesRead && block->allSamplesRead;
         }
@@ -104,10 +114,7 @@ bool BufferingAudioReader::readSamples (int* const* destSamples, int numDestChan
         {
             if (timeoutMs >= 0 && Time::getMillisecondCounter() >= startTime + (uint32) timeoutMs)
             {
-                for (int j = 0; j < numDestChannels; ++j)
-                    if (auto* dest = (float*) destSamples[j])
-                        FloatVectorOperations::clear (dest + startOffsetInDestBuffer, numSamples);
-
+                destChannels.writeSilence (destChannels.getNumFramesRemaining());
                 allSamplesRead = false;
                 break;
             }
@@ -123,10 +130,18 @@ bool BufferingAudioReader::readSamples (int* const* destSamples, int numDestChan
 }
 
 BufferingAudioReader::BufferedBlock::BufferedBlock (AudioFormatReader& reader, int64 pos, int numSamples)
-    : range (pos, pos + numSamples),
-      buffer ((int) reader.numChannels, numSamples),
-      allSamplesRead (reader.read (&buffer, 0, numSamples, pos, true, true))
+    : range (pos, pos + numSamples)
 {
+    if (requiresDoublePrecision (reader))
+    {
+        doubleBuffer = { (int) reader.numChannels, numSamples };
+        allSamplesRead = reader.read (&doubleBuffer, 0, numSamples, pos, true, true);
+    }
+    else
+    {
+        buffer = { (int) reader.numChannels, numSamples };
+        allSamplesRead = reader.read (&buffer, 0, numSamples, pos, true, true);
+    }
 }
 
 BufferingAudioReader::BufferedBlock* BufferingAudioReader::getBlockContaining (int64 pos) const noexcept
@@ -194,49 +209,33 @@ static bool isSilent (const AudioBuffer<float>& b)
     return true;
 }
 
+template <typename SampleType>
 struct TestAudioFormatReader : public AudioFormatReader
 {
-    explicit TestAudioFormatReader (const AudioBuffer<float>* b)
+    explicit TestAudioFormatReader (const AudioBuffer<SampleType>* b)
         : AudioFormatReader (nullptr, {}),
           buffer (b)
     {
         jassert (buffer != nullptr);
         sampleRate            = 44100.0f;
-        bitsPerSample         = 32;
+        bitsPerSample         = std::is_same_v<SampleType, float> ? 32 : 64;
         usesFloatingPointData = true;
         lengthInSamples       = buffer->getNumSamples();
         numChannels           = (unsigned int) buffer->getNumChannels();
     }
 
-    bool readSamples (int* const* destChannels, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& dest, int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
+        std::vector<const SampleType*> channels;
 
-        if (numSamples <= 0)
-            return true;
+        for (int i = 0; i < buffer->getNumChannels(); ++i)
+            channels.push_back (buffer->getReadPointer (i, (int) startSampleInFile));
 
-        for (int j = 0; j < numDestChannels; ++j)
-        {
-            static_assert (sizeof (int) == sizeof (float),
-                           "Int and float size must match in order for pointer arithmetic to work correctly");
-
-            if (auto* dest = reinterpret_cast<float*> (destChannels[j]))
-            {
-                dest += startOffsetInDestBuffer;
-
-                if (j < (int) numChannels)
-                    FloatVectorOperations::copy (dest, buffer->getReadPointer (j, (int) startSampleInFile), numSamples);
-                else
-                    FloatVectorOperations::clear (dest, numSamples);
-            }
-        }
-
+        dest.writeSamplesFrom ({ Span<const SampleType* const> (channels.data(), channels.size()), dest.getNumFramesRemaining() });
         return true;
     }
 
-    const AudioBuffer<float>* buffer;
+    const AudioBuffer<SampleType>* buffer;
 };
 
 static AudioBuffer<float> generateTestBuffer (Random& random, int bufferSize)
@@ -262,21 +261,17 @@ public:
 
         beginTest ("Reading samples from a blocked reader should produce silence");
         {
-            struct BlockingReader final : public TestAudioFormatReader
+            struct BlockingReader final : public TestAudioFormatReader<float>
             {
                 explicit BlockingReader (const AudioBuffer<float>* b)
                     : TestAudioFormatReader (b)
                 {
                 }
 
-                bool readSamples (int* const* destChannels,
-                                  int numDestChannels,
-                                  int startOffsetInDestBuffer,
-                                  int64 startSampleInFile,
-                                  int numSamples) override
+                bool readSampleData (ChannelsSlice& dest, int64 startSampleInFile) override
                 {
                     unblock.wait();
-                    return TestAudioFormatReader::readSamples (destChannels, numDestChannels, startOffsetInDestBuffer, startSampleInFile, numSamples);
+                    return TestAudioFormatReader::readSampleData (dest, startSampleInFile);
                 }
 
                 WaitableEvent unblock;
@@ -321,10 +316,106 @@ public:
                 expect (source == destination);
             }
         }
+
+        beginTest ("Reading double-precision samples should produce the same samples as its source");
+        {
+            const auto bufferSize = 1 << 6;
+            std::vector<double> sourceData { -1.0, -0.87654321098765, -0.321098765432, 0.0, 0.12345678901234, 0.5, 1.0 };
+            auto* sourcePtr = sourceData.data();
+            AudioBuffer<double> source { &sourcePtr, 1, (int) sourceData.size() };
+
+            BufferingAudioReader reader (new TestAudioFormatReader (&source), thread, bufferSize);
+            reader.setReadTimeout (-1);
+
+            AudioBuffer<double> destination (1, (int) sourceData.size());
+            destination.clear();
+            expect (source != destination);
+
+            read (reader, destination);
+            expect (source == destination);
+        }
+
+        beginTest ("Reading double-precision samples from a 32-bit integer source should produce the same samples as its source");
+        {
+            const auto bufferSize = 1 << 6;
+            const std::vector<double> sourceData { -1.0, -0.87654321098765, -0.321098765432, 0.0, 0.12345678901234, 0.5, 1.0 };
+            const auto numSamples = (int) sourceData.size();
+
+            MemoryBlock block;
+            WavAudioFormat format;
+
+            {
+                std::unique_ptr<OutputStream> stream = std::make_unique<MemoryOutputStream> (block, false);
+                auto writer = format.createWriterFor (stream,
+                                                      AudioFormatWriterOptions{}.withSampleRate (48000.0)
+                                                                                .withNumChannels (1)
+                                                                                .withBitsPerSample (32)
+                                                                                .withSampleFormat (AudioFormatWriterOptions::SampleFormat::integral));
+                expect (writer != nullptr);
+
+                if (writer == nullptr)
+                    return;
+
+                const auto* sourcePtr = sourceData.data();
+                expect (writer->writeFromDoubleArrays (&sourcePtr, 1, numSamples));
+            }
+
+            const auto createSourceReader = [&]
+            {
+                return format.createReaderFor (new MemoryInputStream (block, false), true);
+            };
+
+            AudioBuffer<double> source (1, numSamples);
+
+            {
+                auto sourceReader = rawToUniquePtr (createSourceReader());
+                expect (sourceReader != nullptr);
+
+                if (sourceReader == nullptr)
+                    return;
+
+                expect (! sourceReader->usesFloatingPointData);
+                expect (sourceReader->read (&source, 0, numSamples, 0, true, true));
+            }
+
+            // The test is only meaningful if the samples can't be represented by single-precision floats
+            expect (! exactlyEqual ((double) (float) source.getSample (0, 1), source.getSample (0, 1)));
+
+            BufferingAudioReader reader (createSourceReader(), thread, bufferSize);
+            reader.setReadTimeout (-1);
+
+            AudioBuffer<double> destination (1, numSamples);
+            destination.clear();
+
+            read (reader, destination);
+            expect (source == destination);
+        }
+
+        beginTest ("Reading double-precision samples from nested readers should produce the same samples as the source");
+        {
+            const auto bufferSize = 1 << 6;
+            std::vector<double> sourceData { -1.0, -0.87654321098765, -0.321098765432, 0.0, 0.12345678901234, 0.5, 1.0 };
+            auto* sourcePtr = sourceData.data();
+            AudioBuffer<double> source { &sourcePtr, 1, (int) sourceData.size() };
+
+            auto* innerReader = new BufferingAudioReader (new TestAudioFormatReader (&source), thread, bufferSize);
+            innerReader->setReadTimeout (-1);
+
+            BufferingAudioReader reader (innerReader, thread, bufferSize);
+            reader.setReadTimeout (-1);
+
+            AudioBuffer<double> destination (1, (int) sourceData.size());
+            destination.clear();
+            expect (source != destination);
+
+            read (reader, destination);
+            expect (source == destination);
+        }
     }
 
 private:
-    void read (BufferingAudioReader& reader, AudioBuffer<float>& readBuffer)
+    template <typename SampleType>
+    void read (BufferingAudioReader& reader, AudioBuffer<SampleType>& readBuffer)
     {
         constexpr int blockSize = 1024;
 

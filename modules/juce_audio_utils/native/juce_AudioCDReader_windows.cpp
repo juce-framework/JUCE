@@ -1044,15 +1044,14 @@ AudioCDReader::~AudioCDReader()
     delete device;
 }
 
-bool AudioCDReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                 int64 startSampleInFile, int numSamples)
+bool AudioCDReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
 {
     using namespace CDReaderHelpers;
     CDDeviceWrapper* const device = static_cast<CDDeviceWrapper*> (handle);
 
     bool ok = true;
 
-    while (numSamples > 0)
+    while (destChannels.getNumFramesRemaining() > 0)
     {
         const int bufferStartSample = firstFrameInBuffer * samplesPerFrame;
         const int bufferEndSample = bufferStartSample + samplesInBuffer;
@@ -1060,24 +1059,14 @@ bool AudioCDReader::readSamples (int* const* destSamples, int numDestChannels, i
         if (startSampleInFile >= bufferStartSample
              && startSampleInFile < bufferEndSample)
         {
-            const int toDo = (int) jmin ((int64) numSamples, bufferEndSample - startSampleInFile);
+            const int toDo = (int) jmin (destChannels.getNumFramesRemaining(), bufferEndSample - startSampleInFile);
 
-            int* const l = destSamples[0] + startOffsetInDestBuffer;
-            int* const r = numDestChannels > 1 ? (destSamples[1] + startOffsetInDestBuffer) : nullptr;
             const short* src = (const short*) buffer.getData();
             src += 2 * (startSampleInFile - bufferStartSample);
 
-            for (int i = 0; i < toDo; ++i)
-            {
-                l[i] = src [i << 1] << 16;
+            destChannels.writeInterleavedSamplesFrom<AudioData::Int16, AudioData::LittleEndian> (src, 2, toDo);
 
-                if (r != nullptr)
-                    r[i] = src [(i << 1) + 1] << 16;
-            }
-
-            startOffsetInDestBuffer += toDo;
             startSampleInFile += toDo;
-            numSamples -= toDo;
         }
         else
         {
@@ -1118,16 +1107,7 @@ bool AudioCDReader::readSamples (int* const* destSamples, int numDestChannels, i
             }
             else
             {
-                int* l = destSamples[0] + startOffsetInDestBuffer;
-                int* r = numDestChannels > 1 ? (destSamples[1] + startOffsetInDestBuffer) : nullptr;
-
-                while (--numSamples >= 0)
-                {
-                    *l++ = 0;
-
-                    if (r != nullptr)
-                        *r++ = 0;
-                }
+                destChannels.writeSilence (destChannels.getNumFramesRemaining());
 
                 // sometimes the read fails for just the very last couple of blocks, so
                 // we'll ignore and errors in the last half-second of the disk

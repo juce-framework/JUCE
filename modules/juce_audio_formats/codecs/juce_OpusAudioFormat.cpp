@@ -185,21 +185,16 @@ public:
     }
 
     //==============================================================================
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
         const auto getBufferedRange = [this] { return bufferedRange; };
 
-        const auto readFromReservoir = [this, &destSamples, &numDestChannels, &startOffsetInDestBuffer, &startSampleInFile] (const Range<int64> rangeToRead)
+        const auto readFromReservoir = [this, &destChannels] (const Range<int64> rangeToRead)
         {
-            const auto bufferIndices = rangeToRead - bufferedRange.getStart();
-            const auto writePos = (int64) startOffsetInDestBuffer + (rangeToRead.getStart() - startSampleInFile);
-
-            for (int i = jmin (numDestChannels, reservoir.getNumChannels()); --i >= 0;)
-                if (destSamples[i] != nullptr)
-                    memcpy (destSamples[i] + writePos,
-                            reservoir.getReadPointer (i) + bufferIndices.getStart(),
-                            (size_t) bufferIndices.getLength() * sizeof (float));
+            destChannels.writeSamplesFrom (ConstChannelsSlice { Span<const float* const> (reservoir.getArrayOfReadPointers(), (size_t) reservoir.getNumChannels()),
+                                                                reservoir.getNumSamples() }
+                .advanced (rangeToRead.getStart() - bufferedRange.getStart())
+                .withClampedLengthInFrames (rangeToRead.getLength()));
         };
 
         const auto fillReservoir = [this] (int64 requestedStart)
@@ -258,16 +253,10 @@ public:
                 reservoir.clear (offset, numToRead);
         };
 
-        const auto remainingSamples = Reservoir::doBufferedRead (Range<int64> { startSampleInFile, startSampleInFile + numSamples },
-                                                                 getBufferedRange,
-                                                                 readFromReservoir,
-                                                                 fillReservoir);
-
-        if (! remainingSamples.isEmpty())
-            for (int i = numDestChannels; --i >= 0;)
-                if (destSamples[i] != nullptr)
-                    zeromem (destSamples[i] + startOffsetInDestBuffer + (remainingSamples.getStart() - startSampleInFile),
-                             (size_t) remainingSamples.getLength() * sizeof (int));
+        Reservoir::doBufferedRead (Range<int64> { startSampleInFile, startSampleInFile + destChannels.getNumFramesRemaining() },
+                                   getBufferedRange,
+                                   readFromReservoir,
+                                   fillReservoir);
 
         return true;
     }
@@ -369,57 +358,37 @@ public:
     }
 
     //==============================================================================
-    bool write (const int** samplesToWrite, int numSamples) override
+    bool writeSampleData (ConstChannelsSlice& source) override
     {
+        const auto numSamples = (int) source.getNumFramesRemaining();
+
         if (numSamples <= 0)
             return true;
 
         interleaved.ensureSize ((size_t) numSamples * numChannels * sizeof (float));
         auto* dst = static_cast<float*> (interleaved.getData());
 
-        // samplesToWrite is a null terminated array and may contain fewer channels than numChannels.
-        // Since the Opus channel ordering is different from JUCE's, this means we may have to use
-        // a scratch buffer to bridge over this gap.
-        const auto numAvailableJuceChannels = std::invoke ([&]
+        // The Opus channel ordering is different from JUCE's, so the source channel pointers
+        // are rearranged into Opus order, and the samples are interleaved from a slice
+        // wrapping the rearranged pointers. Channels missing from the source stay null and
+        // are written as silence.
+        source.visitSampleChannels ([&] (auto channels)
         {
-            for (int i = 0; i < (int) numChannels; ++i)
+            using Pointer = std::remove_const_t<std::remove_reference_t<decltype (channels[0])>>;
+            std::vector channelsInOpusOrder ((size_t) numChannels, Pointer{});
+
+            for (size_t juceChannel = 0, end = jmin ((size_t) numChannels, channels.size()); juceChannel < end; ++juceChannel)
             {
-                if (*(samplesToWrite + i) == nullptr)
-                    return i;
+                const auto* channel = channels[juceChannel];
+                const auto opusChannel = (size_t) channelMapping.getOpusChannelIndex ((int) juceChannel);
+                channelsInOpusOrder[opusChannel] = channel != nullptr ? channel + source.getOffset() : nullptr;
             }
 
-            return (int) numChannels;
+            ConstChannelsSlice reordered { channelsInOpusOrder, numSamples };
+            reordered.readInterleavedSamplesInto<AudioData::Float32, AudioData::NativeEndian> (dst, (int) numChannels, numSamples);
         });
 
-        const auto numAvailableOpusChannels = std::invoke ([&]
-        {
-            int maxOpusChannelIndex = -1;
-
-            for (int juceChannel = 0; juceChannel < numAvailableJuceChannels; ++juceChannel)
-                maxOpusChannelIndex = std::max (maxOpusChannelIndex, channelMapping.getOpusChannelIndex (juceChannel));
-
-            return maxOpusChannelIndex + 1;
-        });
-
-        const auto useScratchBuffer = numAvailableOpusChannels > numAvailableJuceChannels;
-
-        if (useScratchBuffer && (int) scratchBuffer.size() < numSamples)
-            scratchBuffer.resize ((size_t) numSamples);
-
-        std::vector<const int*> channelsInOpusOrder ((size_t) (numAvailableOpusChannels + 1));
-
-        for (int opusChannel = 0; opusChannel < numAvailableOpusChannels; ++opusChannel)
-        {
-            const auto juceChannel = channelMapping.getJuceChannelIndex (opusChannel);
-            channelsInOpusOrder[(size_t) opusChannel] = juceChannel < numAvailableJuceChannels ? *(samplesToWrite + juceChannel)
-                                                                                               : scratchBuffer.data();
-        }
-
-        WriteHelper<AudioData::Float32, AudioData::Int32, AudioData::NativeEndian>::write (dst,
-                                                                                           (int) numChannels,
-                                                                                           channelsInOpusOrder.data(),
-                                                                                           numSamples);
-
+        source.skip (numSamples);
         return ope_encoder_write_float (encoder.get(), dst, numSamples) == OPE_OK;
     }
 
@@ -443,7 +412,6 @@ private:
     }
 
     OpusChannelMapping channelMapping;
-    std::vector<int> scratchBuffer;
     Encoder encoder;
     MemoryBlock interleaved;
 

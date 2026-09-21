@@ -59,8 +59,7 @@ void AudioCDReader::refreshTrackLengths()
 {
 }
 
-bool AudioCDReader::readSamples (int* const*, int, int,
-                                 int64, int)
+bool AudioCDReader::readSampleData (ChannelsSlice&, int64)
 {
     return false;
 }

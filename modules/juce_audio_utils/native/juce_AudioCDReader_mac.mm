@@ -186,10 +186,9 @@ void AudioCDReader::refreshTrackLengths()
     }
 }
 
-bool AudioCDReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                 int64 startSampleInFile, int numSamples)
+bool AudioCDReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
 {
-    while (numSamples > 0)
+    while (destChannels.getNumFramesRemaining() > 0)
     {
         int track = -1;
 
@@ -227,11 +226,15 @@ bool AudioCDReader::readSamples (int* const* destSamples, int numDestChannels, i
             return false;
 
         const int startPos = (int) (startSampleInFile - trackStartSamples.getUnchecked (track));
-        const int numAvailable = (int) jmin ((int64) numSamples, reader->lengthInSamples - startPos);
+        const int numAvailable = (int) jmin (destChannels.getNumFramesRemaining(), reader->lengthInSamples - startPos);
 
-        reader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, startPos, numAvailable);
+        if (numAvailable <= 0)
+            return false;
 
-        numSamples -= numAvailable;
+        auto trackChannels = destChannels.withClampedLengthInFrames (numAvailable);
+        reader->readSampleData (trackChannels, startPos);
+        destChannels.skip (numAvailable);
+
         startSampleInFile += numAvailable;
     }
 

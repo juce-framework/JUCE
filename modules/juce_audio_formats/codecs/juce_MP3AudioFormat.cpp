@@ -2989,15 +2989,8 @@ public:
         currentPosition = -1; // the decoded data is no longer the first frame's, so the first read has to seek
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
-        if (destSamples == nullptr)
-        {
-            jassertfalse;
-            return false;
-        }
-
         if (currentPosition != startSampleInFile)
         {
             if (! stream.seek ((int) (startSampleInFile / 1152 - 1)))
@@ -3035,28 +3028,22 @@ public:
             }
         }
 
-        while (numSamples > 0)
+        while (destChannels.getNumFramesRemaining() > 0)
         {
             if (decodedEnd <= decodedStart && ! readNextBlock())
             {
-                for (int i = numDestChannels; --i >= 0;)
-                    if (destSamples[i] != nullptr)
-                        zeromem (destSamples[i] + startOffsetInDestBuffer, (size_t) numSamples * sizeof (float));
-
+                destChannels.writeSilence (destChannels.getNumFramesRemaining());
                 return false;
             }
 
-            const int numToCopy = jmin (decodedEnd - decodedStart, numSamples);
-            float* const* const dst = reinterpret_cast<float* const*> (destSamples);
-            memcpy (dst[0] + startOffsetInDestBuffer, decoded0 + decodedStart, (size_t) numToCopy * sizeof (float));
+            const auto numToCopy = (int) jmin ((int64) (decodedEnd - decodedStart), destChannels.getNumFramesRemaining());
+            const float* decodedChannels[] = { decoded0, decoded1 };
+            destChannels.writeSamplesFrom (ConstChannelsSlice { Span<const float* const> (decodedChannels, (size_t) jmin (2, (int) numChannels)), decodedDataSize }
+                                               .advanced (decodedStart)
+                                               .withClampedLengthInFrames (numToCopy));
 
-            if (numDestChannels > 1 && dst[1] != nullptr)
-                memcpy (dst[1] + startOffsetInDestBuffer, (numChannels < 2 ? decoded0 : decoded1) + decodedStart, (size_t) numToCopy * sizeof (float));
-
-            startOffsetInDestBuffer += numToCopy;
             decodedStart += numToCopy;
             currentPosition += numToCopy;
-            numSamples -= numToCopy;
         }
 
         return true;

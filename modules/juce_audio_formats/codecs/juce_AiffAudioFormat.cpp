@@ -609,17 +609,8 @@ public:
     }
 
     //==============================================================================
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
-
-        if (numSamples <= 0)
-            return true;
-
-        input->setPosition (dataChunkStart + startSampleInFile * bytesPerFrame);
-
         constexpr int stackBufferSize = 480 * 3 * 4; // (keep this a multiple of 3)
         char stackBuffer[stackBufferSize];
         HeapBlock<char> heapBuffer;
@@ -628,11 +619,13 @@ public:
             heapBuffer.malloc ((size_t) bytesPerFrame);
 
         auto* tempBuffer = heapBuffer != nullptr ? heapBuffer.getData() : stackBuffer;
-        const auto tempBufSize = jmax (stackBufferSize, bytesPerFrame);
+        const auto maxFramesPerBlock = jmax (stackBufferSize, bytesPerFrame) / bytesPerFrame;
 
-        while (numSamples > 0)
+        input->setPosition (dataChunkStart + startSampleInFile * bytesPerFrame);
+
+        while (destChannels.getNumFramesRemaining() > 0)
         {
-            const int numThisTime = jmin (tempBufSize / bytesPerFrame, numSamples);
+            const auto numThisTime = (int) jmin ((int64) maxFramesPerBlock, destChannels.getNumFramesRemaining());
             const int bytesRead = input->read (tempBuffer, numThisTime * bytesPerFrame);
 
             if (bytesRead < numThisTime * bytesPerFrame)
@@ -642,33 +635,39 @@ public:
             }
 
             if (littleEndian)
-                copySampleData<AudioData::LittleEndian> (bitsPerSample, usesFloatingPointData,
-                                                         destSamples, startOffsetInDestBuffer, numDestChannels,
-                                                         tempBuffer, (int) numChannels, numThisTime);
+            {
+                copySampleData<AudioData::LittleEndian> (bitsPerSample,
+                                                         usesFloatingPointData,
+                                                         destChannels,
+                                                         tempBuffer,
+                                                         (int) numChannels,
+                                                         numThisTime);
+            }
             else
-                copySampleData<AudioData::BigEndian> (bitsPerSample, usesFloatingPointData,
-                                                      destSamples, startOffsetInDestBuffer, numDestChannels,
-                                                      tempBuffer, (int) numChannels, numThisTime);
-
-            startOffsetInDestBuffer += numThisTime;
-            numSamples -= numThisTime;
+            {
+                copySampleData<AudioData::BigEndian> (bitsPerSample,
+                                                      usesFloatingPointData,
+                                                      destChannels,
+                                                      tempBuffer,
+                                                      (int) numChannels,
+                                                      numThisTime);
+            }
         }
 
         return true;
     }
 
     template <typename Endianness>
-    static void copySampleData (unsigned int numBitsPerSample, bool floatingPointData,
-                                int* const* destSamples, int startOffsetInDestBuffer, int numDestChannels,
+    static void copySampleData (unsigned int numBitsPerSample, bool floatingPointData, ChannelsSlice& dest,
                                 const void* sourceData, int numberOfChannels, int numSamples) noexcept
     {
         switch (numBitsPerSample)
         {
-            case 8:     ReadHelper<AudioData::Int32, AudioData::Int8,  Endianness>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples); break;
-            case 16:    ReadHelper<AudioData::Int32, AudioData::Int16, Endianness>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples); break;
-            case 24:    ReadHelper<AudioData::Int32, AudioData::Int24, Endianness>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples); break;
-            case 32:    if (floatingPointData) ReadHelper<AudioData::Float32, AudioData::Float32, Endianness>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples);
-                        else                   ReadHelper<AudioData::Int32,   AudioData::Int32,   Endianness>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples);
+            case 8:     dest.writeInterleavedSamplesFrom<AudioData::Int8,  Endianness> (sourceData, numberOfChannels, numSamples); break;
+            case 16:    dest.writeInterleavedSamplesFrom<AudioData::Int16, Endianness> (sourceData, numberOfChannels, numSamples); break;
+            case 24:    dest.writeInterleavedSamplesFrom<AudioData::Int24, Endianness> (sourceData, numberOfChannels, numSamples); break;
+            case 32:    if (floatingPointData) dest.writeInterleavedSamplesFrom<AudioData::Float32, Endianness> (sourceData, numberOfChannels, numSamples);
+                        else                   dest.writeInterleavedSamplesFrom<AudioData::Int32,   Endianness> (sourceData, numberOfChannels, numSamples);
                         break;
             default:    jassertfalse; break;
         }
@@ -727,23 +726,28 @@ public:
     }
 
     //==============================================================================
-    bool write (const int** data, int numSamples) override
+    bool writeSampleData (ConstChannelsSlice& source) override
     {
-        jassert (numSamples >= 0);
-        jassert (data != nullptr && *data != nullptr); // the input must contain at least one channel!
+        jassert (source.getNumChannels() > 0); // the input must contain at least one channel!
 
         if (writeFailed)
             return false;
 
-        auto bytes = numChannels * (size_t) numSamples * bitsPerSample / 8;
+        const auto numSamples = source.getNumFramesRemaining();
+
+        if (numSamples <= 0)
+            return true;
+
+        const auto numSamplesPerChannel = (size_t) numSamples;
+        auto bytes = numChannels * numSamplesPerChannel * bitsPerSample / 8;
         tempBlock.ensureSize (bytes, false);
 
         switch (bitsPerSample)
         {
-            case 8:     WriteHelper<AudioData::Int8,  AudioData::Int32, AudioData::BigEndian>::write (tempBlock.getData(), (int) numChannels, data, numSamples); break;
-            case 16:    WriteHelper<AudioData::Int16, AudioData::Int32, AudioData::BigEndian>::write (tempBlock.getData(), (int) numChannels, data, numSamples); break;
-            case 24:    WriteHelper<AudioData::Int24, AudioData::Int32, AudioData::BigEndian>::write (tempBlock.getData(), (int) numChannels, data, numSamples); break;
-            case 32:    WriteHelper<AudioData::Int32, AudioData::Int32, AudioData::BigEndian>::write (tempBlock.getData(), (int) numChannels, data, numSamples); break;
+            case 8:     source.readInterleavedSamplesInto<AudioData::Int8,  AudioData::BigEndian> (tempBlock.getData(), (int) numChannels, numSamples); break;
+            case 16:    source.readInterleavedSamplesInto<AudioData::Int16, AudioData::BigEndian> (tempBlock.getData(), (int) numChannels, numSamples); break;
+            case 24:    source.readInterleavedSamplesInto<AudioData::Int24, AudioData::BigEndian> (tempBlock.getData(), (int) numChannels, numSamples); break;
+            case 32:    source.readInterleavedSamplesInto<AudioData::Int32, AudioData::BigEndian> (tempBlock.getData(), (int) numChannels, numSamples); break;
             default:    jassertfalse; break;
         }
 
@@ -880,14 +884,9 @@ public:
     {
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
-
-        if (numSamples <= 0)
-            return true;
+        const auto numSamples = (int) destChannels.getNumFramesRemaining();
 
         if (map == nullptr || ! mappedSection.contains (Range<int64> (startSampleInFile, startSampleInFile + numSamples)))
         {
@@ -896,14 +895,23 @@ public:
         }
 
         if (littleEndian)
-            AiffAudioFormatReader::copySampleData<AudioData::LittleEndian>
-                    (bitsPerSample, usesFloatingPointData, destSamples, startOffsetInDestBuffer,
-                     numDestChannels, sampleToPointer (startSampleInFile), (int) numChannels, numSamples);
+        {
+            AiffAudioFormatReader::copySampleData<AudioData::LittleEndian> (bitsPerSample,
+                                                                            usesFloatingPointData,
+                                                                            destChannels,
+                                                                            sampleToPointer (startSampleInFile),
+                                                                            (int) numChannels,
+                                                                            numSamples);
+        }
         else
-            AiffAudioFormatReader::copySampleData<AudioData::BigEndian>
-                    (bitsPerSample, usesFloatingPointData, destSamples, startOffsetInDestBuffer,
-                     numDestChannels, sampleToPointer (startSampleInFile), (int) numChannels, numSamples);
-
+        {
+            AiffAudioFormatReader::copySampleData<AudioData::BigEndian> (bitsPerSample,
+                                                                         usesFloatingPointData,
+                                                                         destChannels,
+                                                                         sampleToPointer (startSampleInFile),
+                                                                         (int) numChannels,
+                                                                         numSamples);
+        }
         return true;
     }
 
