@@ -108,48 +108,22 @@ public:
         usesFloatingPointData = std::is_floating_point_v<T>;
     }
 
-    bool readSamples (int* const* destChannels,
-                      int numDestChannels,
-                      int startOffsetInDestBuffer,
-                      int64 startSampleInFile,
-                      int numSamples) override
+    bool readSampleData (ChannelsSlice& dest, int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
+        channels.resize ((size_t) buffer->getNumChannels());
 
-        const auto numAvailableSamples = (int) ((int64) buffer->getNumSamples() - startSampleInFile);
-        const auto numSamplesToCopy = std::clamp (numAvailableSamples, 0, numSamples);
+        for (auto [index, channel] : enumerate (channels, int{}))
+            channel = buffer->getReadPointer (index, (int) startSampleInFile);
 
-        if (numSamplesToCopy == 0)
-            return true;
-
-        for (int i = 0; i < numDestChannels; ++i)
-        {
-            if (void* targetChannel = destChannels[i])
-            {
-                const auto dest = DestType (targetChannel) + startOffsetInDestBuffer;
-
-                if (i < buffer->getNumChannels())
-                    dest.convertSamples (SourceType (buffer->getReadPointer (i) + startSampleInFile), numSamplesToCopy);
-                else
-                    dest.clearSamples (numSamples);
-            }
-        }
-
+        dest.writeSamplesFrom ({ Span<const T* const> (channels.data(), channels.size()), dest.getNumFramesRemaining() });
         return true;
     }
 
 private:
-    using SourceNumericalType =
-        std::conditional_t<std::is_same_v<T, int>, AudioData::Int32,
-                           std::conditional_t<std::is_same_v<T, float>, AudioData::Float32, void>>;
-
-    using DestinationNumericalType = std::conditional_t<std::is_floating_point_v<T>, AudioData::Float32, AudioData::Int32>;
-
-    using DestType   = AudioData::Pointer<DestinationNumericalType, AudioData::LittleEndian, AudioData::NonInterleaved, AudioData::NonConst>;
-    using SourceType = AudioData::Pointer<SourceNumericalType,      AudioData::LittleEndian, AudioData::NonInterleaved, AudioData::Const>;
+    static_assert (std::is_same_v<T, int> || std::is_same_v<T, float>, "Only int and float buffers are supported");
 
     const AudioBuffer<T>* buffer;
+    std::vector<const T*> channels;
 };
 
 //==============================================================================

@@ -43,7 +43,8 @@ namespace juce
     an AudioFormat object.
 
     After creating one of these with the AudioFormat::createWriterFor() method
-    you can call its write() method to store the samples, and then delete it.
+    you can call its writeSampleData() method, or one of the writeFrom...() helpers,
+    to store the samples, and then delete it.
 
     @see AudioFormat, AudioFormatReader
 
@@ -108,8 +109,38 @@ public:
     //==============================================================================
     /** Writes a set of samples to the audio stream.
 
+        Subclasses must override this method to perform the low-level write operation.
+
+        The samples should be pulled out of the source using
+        ConstChannelsSlice::readSamplesInto() or ConstChannelsSlice::readInterleavedSamplesInto()
+        with whichever of the supported sample types is closest to the format of the
+        underlying data. The source takes care of converting them from the type that
+        the caller provided. The number of frames to write is given by
+        source.getNumFramesRemaining().
+
+        If the writer's format is fixed-point, floating point samples in the range
+        [-1.0, 1.0] are mapped to the full 32-bit integer range and values outside this
+        range are clamped. If the format is floating point, fixed-point samples are
+        normalised to the [-1.0, 1.0] range.
+
+        The source may contain a different number of channels than the stream uses,
+        and the writer should do its best to cope with this.
+
         Note that if you're trying to write the contents of an AudioBuffer, you
         can use writeFromAudioSampleBuffer().
+
+        The default implementation forwards to the deprecated write() method, so
+        subclasses must override one of the two.
+
+        @param source   the samples to write
+        @returns        true if the operation succeeded, false if there was an error
+    */
+    virtual bool writeSampleData (ConstChannelsSlice& source);
+
+    /** This method has been deprecated in favour of writeSampleData(), which subclasses
+        should override and callers should use instead.
+
+        The default implementation forwards to writeSampleData().
 
         @param samplesToWrite   an array of arrays containing the sample data for
                                 each channel to write. This is a zero-terminated
@@ -124,7 +155,8 @@ public:
                                 to pass it into the method.
         @param numSamples       the number of samples to write
     */
-    virtual bool write (const int** samplesToWrite, int numSamples) = 0;
+    [[deprecated ("Override and call writeSampleData() instead")]]
+    virtual bool write (const int** samplesToWrite, int numSamples);
 
     /** Some formats may support a flush operation that makes sure the file is in a
         valid state before carrying on.
@@ -132,7 +164,7 @@ public:
         to a large file, then it should still be left in a readable state if your program
         crashes.
         It goes without saying that this method must be called from the same thread that's
-        calling write()!
+        calling writeSampleData()!
         If the format supports flushing and the operation succeeds, this returns true.
     */
     virtual bool flush();
@@ -170,8 +202,15 @@ public:
     bool writeFromAudioSampleBuffer (const AudioBuffer<float>& source,
                                      int startSample, int numSamples);
 
+    /** Writes some samples from an AudioBuffer. */
+    bool writeFromAudioSampleBuffer (const AudioBuffer<double>& source,
+                                     int startSample, int numSamples);
+
     /** Writes some samples from a set of float data channels. */
     bool writeFromFloatArrays (const float* const* channels, int numChannels, int numSamples);
+
+    /** Writes some samples from a set of double data channels. */
+    bool writeFromDoubleArrays (const double* const* channels, int numChannels, int numSamples);
 
     //==============================================================================
     /** Returns the sample rate being used. */
@@ -301,7 +340,18 @@ protected:
     };
 
 private:
+    template <typename SampleType>
+    bool writeFromAudioSampleBufferImpl (const AudioBuffer<SampleType>& source,
+                                         int startSample,
+                                         int numSamples);
+
     String formatName;
+
+    // Used by the default implementation of writeSampleData() to call the deprecated write()
+    std::vector<int> legacyWriteBuffer;
+    std::vector<int*> legacyWriteChannels;
+    bool isInsideDefaultWriteSampleData = false;
+
     friend class ThreadedWriter;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioFormatWriter)

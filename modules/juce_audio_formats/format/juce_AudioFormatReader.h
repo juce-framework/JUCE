@@ -142,6 +142,45 @@ public:
                int numSamplesToRead,
                bool fillLeftoverChannelsWithCopies);
 
+    /** Reads samples from the stream.
+
+        @param destChannels         an array of buffers into which the sample data for each
+                                    channel will be written. Unlike the int** overload of this function,
+                                    the returned samples will always contain proper double values. If
+                                    the underlying data has an integral format, it will be normalised to
+                                    the [-1.0, 1.0] range.
+                                    The numDestChannels parameter indicates how many pointers this array
+                                    contains, but some of these pointers can be null if you don't want to
+                                    read data for some of the channels
+        @param numDestChannels      the number of array elements in the destChannels array
+        @param startSampleInSource  the position in the audio file or stream at which the samples
+                                    should be read, as a number of samples from the start of the
+                                    stream. It's ok for this to be beyond the start or end of the
+                                    available data - any samples that are out-of-range will be returned
+                                    as zeros.
+        @param numSamplesToRead     the number of samples to read. If this is greater than the number
+                                    of samples that the file or stream contains. the result will be padded
+                                    with zeros
+        @param fillLeftoverChannelsWithCopies   if true, this indicates that if there's no source data available
+                                    for some of the channels that you pass in, then they should be filled with
+                                    copies of valid source channels.
+                                    E.g. if you're reading a mono file and you pass 2 channels to this method, then
+                                    if fillLeftoverChannelsWithCopies is true, both destination channels will be filled
+                                    with the same data from the file's single channel. If fillLeftoverChannelsWithCopies
+                                    was false, then only the first channel would be filled with the file's contents, and
+                                    the second would be cleared. If there are many channels, e.g. you try to read 4 channels
+                                    from a stereo file, then the last 3 would all end up with copies of the same data.
+        @returns                    true if the operation succeeded, false if there was an error. Note
+                                    that reading sections of data beyond the extent of the stream isn't an
+                                    error - the reader should just return zeros for these regions
+        @see readMaxLevels
+    */
+    bool read (double* const* destChannels,
+               int numDestChannels,
+               int64 startSampleInSource,
+               int numSamplesToRead,
+               bool fillLeftoverChannelsWithCopies);
+
     /** Fills a section of an AudioBuffer from this reader.
 
         This will convert the reader's fixed- or floating-point data to
@@ -154,6 +193,24 @@ public:
                     error - the reader should just return zeros for these regions
     */
     bool read (AudioBuffer<float>* buffer,
+               int startSampleInDestBuffer,
+               int numSamples,
+               int64 readerStartSample,
+               bool useReaderLeftChan,
+               bool useReaderRightChan);
+
+    /** Fills a section of an AudioBuffer from this reader.
+
+        This will convert the reader's fixed- or floating-point data to
+        the buffer's floating-point format, and will try to intelligently
+        cope with mismatches between the number of channels in the reader
+        and the buffer.
+
+        @returns    true if the operation succeeded, false if there was an error. Note
+                    that reading sections of data beyond the extent of the stream isn't an
+                    error - the reader should just return zeros for these regions
+    */
+    bool read (AudioBuffer<double>* buffer,
                int startSampleInDestBuffer,
                int numSamples,
                int64 readerStartSample,
@@ -261,12 +318,44 @@ public:
     virtual AudioChannelSet getChannelLayout();
 
     //==============================================================================
-    /** Subclasses must implement this method to perform the low-level read operation.
+    /** Subclasses must override this method to perform the low-level read operation.
 
         Callers should use read() instead of calling this directly.
 
+        The samples must be passed to ChannelsSlice::writeSamplesFrom() or
+        ChannelsSlice::writeInterleavedSamplesFrom() using whichever
+        of the supported sample types is closest to the format of the underlying data.
+        The converter takes care of converting them to the type that the caller
+        requested. The number of frames to read is given by
+        destChannels.getNumFramesRemaining().
+
+        This function may write fewer frames than the initial value of
+        ChannelsSlice::getNumFramesRemaining().
+
+        It is the caller's responsibility to call
+        ChannelsSlice::writeSilence (ChannelsSlice::getNumFramesRemaining()) if a zero fill
+        is required in place of the non-written samples.
+
+        @param destChannels         a converter wrapping the destination buffers. The number of
+                                    channels is guaranteed to be greater than zero and not greater
+                                    than the number of channels that this reader object contains
+        @param startSampleInFile    the number of samples into the source data at which to begin
+                                    reading. This value is guaranteed to be >= 0, and
+                                    startSampleInFile + destChannels.getNumFramesRemaining() is
+                                    guaranteed not to be greater than lengthInSamples
+        @returns                    true if the operation succeeded, false if there was an error
+    */
+    virtual bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile);
+
+    /** This method has been deprecated in favour of readSampleData(), which subclasses
+        should override instead.
+
+        The default implementation forwards to readSampleData().
+
         @param destChannels              the array of destination buffers to fill. Some of these
-                                         pointers may be null
+                                         pointers may be null. If the reader usesFloatingPointData,
+                                         the buffers are filled with float values rather than
+                                         integers
         @param numDestChannels           the number of items in the destChannels array. This
                                          value is guaranteed not to be greater than the number of
                                          channels that this reader object contains
@@ -276,12 +365,12 @@ public:
                                          to begin reading. This value is guaranteed to be >= 0.
         @param numSamples                the number of samples to read
     */
+    [[deprecated ("Override readSampleData() instead")]]
     virtual bool readSamples (int* const* destChannels,
                               int numDestChannels,
                               int startOffsetInDestBuffer,
                               int64 startSampleInFile,
-                              int numSamples) = 0;
-
+                              int numSamples);
 
 protected:
     //==============================================================================
@@ -315,7 +404,8 @@ protected:
     /** Used by AudioFormatReader subclasses to clear any parts of the data blocks that lie
         beyond the end of their available length.
     */
-    static void clearSamplesBeyondAvailableLength (int* const* destChannels, int numDestChannels,
+    template <typename SampleType>
+    static void clearSamplesBeyondAvailableLength (SampleType* const* destChannels, int numDestChannels,
                                                    int startOffsetInDestBuffer, int64 startSampleInFile,
                                                    int& numSamples, int64 fileLengthInSamples)
     {
@@ -331,14 +421,34 @@ protected:
         {
             for (int i = numDestChannels; --i >= 0;)
                 if (destChannels[i] != nullptr)
-                    zeromem (destChannels[i] + startOffsetInDestBuffer, (size_t) numSamples * sizeof (int));
+                    zeromem (destChannels[i] + startOffsetInDestBuffer, (size_t) numSamples * sizeof (SampleType));
 
             numSamples = (int) jmax ((int64) 0, samplesAvailable);
         }
     }
 
 private:
+    template <typename SampleType>
+    bool readImpl (SampleType* const* destChannels,
+                   int numDestChannels,
+                   int64 startSampleInSource,
+                   int numSamplesToRead,
+                   bool fillLeftoverChannelsWithCopies);
+
+    template <typename SampleType>
+    bool readIntoBuffer (AudioBuffer<SampleType>* buffer,
+                         int startSampleInDestBuffer,
+                         int numSamples,
+                         int64 readerStartSample,
+                         bool useReaderLeftChan,
+                         bool useReaderRightChan);
+
     String formatName;
+
+    // Used by the default implementation of readSampleData() to call the deprecated readSamples()
+    std::vector<int> legacyReadBuffer;
+    std::vector<int*> legacyReadChannels;
+    bool isInsideDefaultReadSampleData = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioFormatReader)
 };

@@ -150,17 +150,16 @@ struct AudioFormatReaderSourceTests : public UnitTest
             return AudioChannelSet::mono();
         }
 
-        bool readSamples (int* const* destChannels,
-                          [[maybe_unused]] int numDestChannels,
-                          int startOffsetInDestBuffer,
-                          int64 startSampleInFile,
-                          int numSamples) override
+        bool readSampleData (ChannelsSlice& dest, int64 startSampleInFile) override
         {
-            jassert (numDestChannels == 1);
-            mockReadSamples (reinterpret_cast<float*> (*destChannels + startOffsetInDestBuffer),
-                             lengthInSamples,
-                             startSampleInFile,
-                             numSamples);
+            jassert (dest.getNumChannels() == 1);
+
+            const auto numSamples = (int) dest.getNumFramesRemaining();
+            std::vector<float> samples ((size_t) numSamples);
+            mockReadSamples (samples.data(), lengthInSamples, startSampleInFile, numSamples);
+
+            const float* channels[] = { samples.data() };
+            dest.writeSamplesFrom ({ Span<const float* const> (channels, 1), numSamples });
             return true;
         }
     };

@@ -471,15 +471,8 @@ public:
     }
 
     //==============================================================================
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
-
-        if (numSamples <= 0)
-            return true;
-
         if (lastReadPosition != startSampleInFile)
         {
             OSStatus status = ExtAudioFileSeek (audioFileRef, startSampleInFile);
@@ -489,9 +482,9 @@ public:
             lastReadPosition = startSampleInFile;
         }
 
-        while (numSamples > 0)
+        while (destChannels.getNumFramesRemaining() > 0)
         {
-            auto numThisTime = jmin (8192, numSamples);
+            auto numThisTime = (int) jmin ((int64) 8192, destChannels.getNumFramesRemaining());
             auto numBytes = (size_t) numThisTime * sizeof (float);
 
             audioDataBlock.ensureSize (numBytes * numChannels, false);
@@ -515,26 +508,15 @@ public:
                 break;
 
             if ((int) numFramesToRead < numThisTime)
-            {
                 numThisTime = (int) numFramesToRead;
-                numBytes    = (size_t) numThisTime * sizeof (float);
-            }
 
-            for (int i = numDestChannels; --i >= 0;)
-            {
-                auto* dest = destSamples[(i < (int) numChannels ? channelMap[i] : i)];
+            sourceChannels.resize (numChannels);
 
-                if (dest != nullptr)
-                {
-                    if (i < (int) numChannels)
-                        memcpy (dest + startOffsetInDestBuffer, bufferList->mBuffers[i].mData, numBytes);
-                    else
-                        zeromem (dest + startOffsetInDestBuffer, numBytes);
-                }
-            }
+            for (int i = 0; i < (int) numChannels; ++i)
+                sourceChannels[(size_t) channelMap[i]] = static_cast<const float*> (bufferList->mBuffers[i].mData);
 
-            startOffsetInDestBuffer += numThisTime;
-            numSamples -= numThisTime;
+            destChannels.writeSamplesFrom ({ Span<const float* const> (sourceChannels.data(), sourceChannels.size()), numThisTime });
+
             lastReadPosition += numThisTime;
         }
 
@@ -560,6 +542,7 @@ private:
     HeapBlock<AudioBufferList> bufferList;
     int64 lastReadPosition = 0;
     HeapBlock<int> channelMap;
+    std::vector<const float*> sourceChannels;
 
     static SInt64 getSizeCallback (void* inClientData)
     {

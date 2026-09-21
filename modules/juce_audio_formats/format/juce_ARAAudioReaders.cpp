@@ -124,46 +124,38 @@ void ARAAudioSourceReader::willDestroyAudioSource ([[maybe_unused]] ARAAudioSour
     invalidate();
 }
 
-bool ARAAudioSourceReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                        int64 startSampleInFile, int numSamples)
+bool ARAAudioSourceReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
 {
-    const auto destSize = (bitsPerSample / 8) * (size_t) numSamples;
-    const auto bufferOffset = (int) (bitsPerSample / 8) * startOffsetInDestBuffer;
-
     if (isValid())
     {
         const ScopedTryReadLock readLock (lock);
 
         if (readLock.isLocked() && hostReader != nullptr)
         {
-            for (size_t i = 0; i < tmpPtrs.size(); ++i)
+            sampleBuffer.resize (tmpPtrs.size() * (size_t) maximumBlockSize);
+
+            for (auto [index, ptr] : enumerate (tmpPtrs, size_t{}))
+                ptr = sampleBuffer.data() + index * (size_t) maximumBlockSize;
+
+            while (destChannels.getNumFramesRemaining() > 0)
             {
-                if ((i < (size_t) numDestChannels) && (destSamples[i] != nullptr))
-                {
-                    tmpPtrs[i] = ((uint8_t*) destSamples[i]) + bufferOffset;
-                }
-                else
-                {
-                    // We need to provide destination pointers for all channels in the ARA read call, even if
-                    // readSamples is not reading all of them. Hence we use this dummy buffer to pad the read
-                    // destination area.
-                    static thread_local std::vector<uint8_t> dummyBuffer;
+                const auto numThisTime = (int) jmin (destChannels.getNumFramesRemaining(), (int64) maximumBlockSize);
 
-                    if (destSize > dummyBuffer.size())
-                        dummyBuffer.resize (destSize);
+                if (! hostReader->readAudioSamples (startSampleInFile, numThisTime, tmpPtrs.data()))
+                    return false;
 
-                    tmpPtrs[i] = dummyBuffer.data();
-                }
+                jassert (usesFloatingPointData && bitsPerSample == 32);
+                destChannels.writeSamplesFrom ({ Span<const float* const> (reinterpret_cast<const float* const*> (tmpPtrs.data()), tmpPtrs.size()),
+                                                 numThisTime });
+
+                startSampleInFile += numThisTime;
             }
 
-            return hostReader->readAudioSamples (startSampleInFile, numSamples, tmpPtrs.data());
+            return true;
         }
     }
 
-    for (int i = 0; i < numDestChannels; ++i)
-        if (destSamples[i] != nullptr)
-            zeromem (((uint8_t*) destSamples[i]) + bufferOffset, destSize);
-
+    destChannels.writeSilence (destChannels.getNumFramesRemaining());
     return false;
 }
 
@@ -214,6 +206,8 @@ ARAPlaybackRegionReader::ARAPlaybackRegionReader (double rate, int numChans,
         startInSamples = (int64) (regionsStartTime * sampleRate + 0.5);
         lengthInSamples = (int64) ((regionsEndTime - regionsStartTime) * sampleRate + 0.5);
 
+        renderBuffer.setSize (numChans, maximumBlockSize);
+
         playbackRenderer->prepareToPlay (rate,
                                          maximumBlockSize,
                                          numChans,
@@ -246,38 +240,28 @@ void ARAPlaybackRegionReader::invalidate()
     playbackRenderer.reset();
 }
 
-bool ARAPlaybackRegionReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                           int64 startSampleInFile, int numSamples)
+bool ARAPlaybackRegionReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
 {
-    bool success = false;
-    bool needClearSamples = true;
-
     const ScopedTryReadLock readLock (lock);
 
-    if (readLock.isLocked())
+    if (! readLock.isLocked() || ! isValid())
     {
-        if (isValid())
-        {
-            success = true;
-            needClearSamples = false;
-            positionInfo.setTimeInSamples (startSampleInFile + startInSamples);
-
-            while (numSamples > 0)
-            {
-                const int numSliceSamples = jmin (numSamples, maximumBlockSize);
-                AudioBuffer<float> buffer ((float **) destSamples, numDestChannels, startOffsetInDestBuffer, numSliceSamples);
-                positionInfo.setTimeInSeconds (static_cast<double> (*positionInfo.getTimeInSamples()) / sampleRate);
-                success &= playbackRenderer->processBlock (buffer, AudioProcessor::Realtime::no, positionInfo);
-                numSamples -= numSliceSamples;
-                startOffsetInDestBuffer += numSliceSamples;
-                positionInfo.setTimeInSamples (*positionInfo.getTimeInSamples() + numSliceSamples);
-            }
-        }
+        destChannels.writeSilence (destChannels.getNumFramesRemaining());
+        return false;
     }
 
-    if (needClearSamples)
-        for (int chan_i = 0; chan_i < numDestChannels; ++chan_i)
-            FloatVectorOperations::clear ((float *) destSamples[chan_i], numSamples);
+    bool success = true;
+    positionInfo.setTimeInSamples (startSampleInFile + startInSamples);
+
+    while (destChannels.getNumFramesRemaining() > 0)
+    {
+        const auto numSliceSamples = (int) jmin (destChannels.getNumFramesRemaining(), (int64) maximumBlockSize);
+        AudioBuffer<float> buffer (renderBuffer.getArrayOfWritePointers(), renderBuffer.getNumChannels(), 0, numSliceSamples);
+        positionInfo.setTimeInSeconds (static_cast<double> (*positionInfo.getTimeInSamples()) / sampleRate);
+        success &= playbackRenderer->processBlock (buffer, AudioProcessor::Realtime::no, positionInfo);
+        destChannels.writeSamplesFrom ({ Span<const float* const> (buffer.getArrayOfReadPointers(), (size_t) buffer.getNumChannels()), numSliceSamples });
+        positionInfo.setTimeInSamples (*positionInfo.getTimeInSamples() + numSliceSamples);
+    }
 
     return success;
 }

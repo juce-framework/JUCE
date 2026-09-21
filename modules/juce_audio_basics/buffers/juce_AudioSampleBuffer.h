@@ -198,21 +198,7 @@ public:
           allocatedData (std::move (other.allocatedData)),
           isClear (other.isClear)
     {
-        if (numChannels < (int) numElementsInArray (preallocatedChannelSpace))
-        {
-            channels = preallocatedChannelSpace;
-
-            for (int i = 0; i < numChannels; ++i)
-                preallocatedChannelSpace[i] = other.channels[i];
-        }
-        else
-        {
-            channels = other.channels;
-        }
-
-        other.numChannels = 0;
-        other.size = 0;
-        other.allocatedBytes = 0;
+        takeChannelsFrom (other);
     }
 
     /** Move assignment. */
@@ -224,21 +210,7 @@ public:
         allocatedData = std::move (other.allocatedData);
         isClear = other.isClear;
 
-        if (numChannels < (int) numElementsInArray (preallocatedChannelSpace))
-        {
-            channels = preallocatedChannelSpace;
-
-            for (int i = 0; i < numChannels; ++i)
-                preallocatedChannelSpace[i] = other.channels[i];
-        }
-        else
-        {
-            channels = other.channels;
-        }
-
-        other.numChannels = 0;
-        other.size = 0;
-        other.allocatedBytes = 0;
+        takeChannelsFrom (other);
         return *this;
     }
 
@@ -335,12 +307,18 @@ public:
 
     /** Returns an array of pointers to the channels in the buffer.
 
+        The array always contains getNumChannels() valid pointers followed by a
+        terminating nullptr.
+
         Don't modify any of the pointers that are returned, and bear in mind that
         these will become invalid if the buffer is resized.
     */
     const Type* const* getArrayOfReadPointers() const noexcept            { return channels; }
 
     /** Returns an array of pointers to the channels in the buffer.
+
+        The array always contains getNumChannels() valid pointers followed by a
+        terminating nullptr.
 
         Don't modify any of the pointers that are returned, and bear in mind that
         these will become invalid if the buffer is resized.
@@ -1219,6 +1197,10 @@ private:
             // Allocation failure!
             jassertfalse;
             allocatedBytes = 0;
+            numChannels = 0;
+            size = 0;
+            channels = preallocatedChannelSpace;
+            channels[0] = nullptr;
             return;
         }
 
@@ -1261,6 +1243,30 @@ private:
         isClear = false;
     }
 
+    /*  Takes ownership of the other buffer's channel list, leaving the other buffer
+        as a valid empty buffer.
+    */
+    void takeChannelsFrom (AudioBuffer& other) noexcept
+    {
+        if (other.channels == other.preallocatedChannelSpace)
+        {
+            channels = preallocatedChannelSpace;
+
+            for (int i = 0; i <= other.numChannels; ++i)
+                preallocatedChannelSpace[i] = other.channels[i];
+        }
+        else
+        {
+            channels = other.channels;
+        }
+
+        other.numChannels = 0;
+        other.size = 0;
+        other.allocatedBytes = 0;
+        other.channels = other.preallocatedChannelSpace;
+        other.channels[0] = nullptr;
+    }
+
     /*  On iOS/arm7 the alignment of `double` is greater than the alignment of
         `std::max_align_t`, so we can't trust max_align_t. Instead, we query
         lots of primitive types and use the maximum alignment of all of them.
@@ -1294,7 +1300,7 @@ private:
     size_t allocatedBytes = 0;
     Type** channels = nullptr;
     HeapBlock<char, true> allocatedData;
-    Type* preallocatedChannelSpace[32];
+    Type* preallocatedChannelSpace[32] = {};
     bool isClear = false;
     static constexpr size_t maxAlignment = getMaxAlignment();
 

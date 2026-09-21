@@ -45,27 +45,10 @@ AudioFormatReader::~AudioFormatReader()
     delete input;
 }
 
-static void convertFixedToFloat (int* const* channels, int numChannels, int numSamples)
-{
-    constexpr auto scaleFactor = 1.0f / static_cast<float> (0x7fffffff);
-
-    for (int i = 0; i < numChannels; ++i)
-        if (auto d = channels[i])
-            FloatVectorOperations::convertFixedToFloat (reinterpret_cast<float*> (d), d, scaleFactor, numSamples);
-}
-
 bool AudioFormatReader::read (float* const* destChannels, int numDestChannels,
                               int64 startSampleInSource, int numSamplesToRead)
 {
-    auto channelsAsInt = reinterpret_cast<int* const*> (destChannels);
-
-    if (! read (channelsAsInt, numDestChannels, startSampleInSource, numSamplesToRead, false))
-        return false;
-
-    if (! usesFloatingPointData)
-        convertFixedToFloat (channelsAsInt, numDestChannels, numSamplesToRead);
-
-    return true;
+    return readImpl (destChannels, numDestChannels, startSampleInSource, numSamplesToRead, false);
 }
 
 bool AudioFormatReader::read (int* const* destChannels,
@@ -74,37 +57,71 @@ bool AudioFormatReader::read (int* const* destChannels,
                               int numSamplesToRead,
                               bool fillLeftoverChannelsWithCopies)
 {
-    jassert (numDestChannels > 0); // you have to actually give this some channels to work with!
-
-    auto originalNumSamplesToRead = (size_t) numSamplesToRead;
-    int startOffsetInDestBuffer = 0;
-
-    if (startSampleInSource < 0)
+    if (usesFloatingPointData)
     {
-        auto silence = (int) jmin (-startSampleInSource, (int64) numSamplesToRead);
-
-        for (int i = numDestChannels; --i >= 0;)
-            if (auto d = destChannels[i])
-                zeromem (d, (size_t) silence * sizeof (int));
-
-        startOffsetInDestBuffer += silence;
-        numSamplesToRead -= silence;
-        startSampleInSource = 0;
+        return readImpl (reinterpret_cast<float* const*> (destChannels),
+                         numDestChannels,
+                         startSampleInSource,
+                         numSamplesToRead,
+                         fillLeftoverChannelsWithCopies);
     }
 
-    if (numSamplesToRead <= 0)
+    return readImpl (destChannels, numDestChannels, startSampleInSource, numSamplesToRead, fillLeftoverChannelsWithCopies);
+}
+
+bool AudioFormatReader::read (double* const* destChannels,
+                              int numDestChannels,
+                              int64 startSampleInSource,
+                              int numSamplesToRead,
+                              bool fillLeftoverChannelsWithCopies)
+{
+    // Issuing a read for zero channels is a well-defined (no) operation.
+    jassert (numDestChannels >= 0);
+
+    return readImpl (destChannels, numDestChannels, startSampleInSource, numSamplesToRead, fillLeftoverChannelsWithCopies);
+}
+
+template <typename SampleType>
+bool AudioFormatReader::readImpl (SampleType* const* destChannels,
+                                  int numDestChannels,
+                                  int64 startSampleInSource,
+                                  int numSamplesToRead,
+                                  bool fillLeftoverChannelsWithCopies)
+{
+    if (numDestChannels <= 0 || numSamplesToRead <= 0)
         return true;
 
     // numChannels is set by the reader subclass, so may hold a value that doesn't fit in an int
     const auto numSourceChannels = (int) jmin (numChannels, (unsigned int) std::numeric_limits<int>::max());
+    const auto numChannelsToRead = jmin (numSourceChannels, numDestChannels);
+    ChannelsSlice converter (Span<SampleType* const> (destChannels, (size_t) numChannelsToRead), numSamplesToRead);
 
-    if (! readSamples (destChannels,
-                       jmin (numSourceChannels, numDestChannels), startOffsetInDestBuffer,
-                       startSampleInSource, numSamplesToRead))
-        return false;
+    if (startSampleInSource < 0)
+    {
+        converter.writeSilence (jmin (-startSampleInSource, (int64) numSamplesToRead));
+        startSampleInSource = 0;
+    }
+
+    const auto numSamplesAvailable = jlimit ((int64) 0, converter.getNumFramesRemaining(), lengthInSamples - startSampleInSource);
+
+    if (numSamplesAvailable > 0 && numChannelsToRead > 0)
+    {
+        auto availableSamples = ChannelsSlice { converter }.withClampedLengthInFrames (numSamplesAvailable);
+
+        if (! readSampleData (availableSamples, startSampleInSource))
+            return false;
+
+        converter.skip (numSamplesAvailable - availableSamples.getNumFramesRemaining());
+    }
+
+    converter.writeSilence (converter.getNumFramesRemaining());
 
     if (numSourceChannels < numDestChannels)
     {
+        // Computed as a separate step because GCC 7 reports a spurious sign-conversion
+        // warning for sizeof (SampleType) * (size_t) numSamplesToRead in a template
+        const auto numBytesPerChannel = (size_t) numSamplesToRead * sizeof (SampleType);
+
         if (fillLeftoverChannelsWithCopies)
         {
             auto lastFullChannel = destChannels[0];
@@ -121,34 +138,17 @@ bool AudioFormatReader::read (int* const* destChannels,
             if (lastFullChannel != nullptr)
                 for (int i = numSourceChannels; i < numDestChannels; ++i)
                     if (auto d = destChannels[i])
-                        memcpy (d, lastFullChannel, sizeof (int) * originalNumSamplesToRead);
+                        memcpy (d, lastFullChannel, numBytesPerChannel);
         }
         else
         {
             for (int i = numSourceChannels; i < numDestChannels; ++i)
                 if (auto d = destChannels[i])
-                    zeromem (d, sizeof (int) * originalNumSamplesToRead);
+                    zeromem (d, numBytesPerChannel);
         }
     }
 
     return true;
-}
-
-static bool readChannels (AudioFormatReader& reader, int** chans, AudioBuffer<float>* buffer,
-                          int startSample, int numSamples, int64 readerStartSample, int numTargetChannels,
-                          bool convertToFloat)
-{
-    for (int j = 0; j < numTargetChannels; ++j)
-        chans[j] = reinterpret_cast<int*> (buffer->getWritePointer (j, startSample));
-
-    chans[numTargetChannels] = nullptr;
-
-    const bool success = reader.read (chans, numTargetChannels, readerStartSample, numSamples, true);
-
-    if (convertToFloat)
-        convertFixedToFloat (chans, numTargetChannels, numSamples);
-
-    return success;
 }
 
 bool AudioFormatReader::read (AudioBuffer<float>* buffer,
@@ -157,6 +157,27 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
                               int64 readerStartSample,
                               bool useReaderLeftChan,
                               bool useReaderRightChan)
+{
+    return readIntoBuffer (buffer, startSample, numSamples, readerStartSample, useReaderLeftChan, useReaderRightChan);
+}
+
+bool AudioFormatReader::read (AudioBuffer<double>* buffer,
+                              int startSample,
+                              int numSamples,
+                              int64 readerStartSample,
+                              bool useReaderLeftChan,
+                              bool useReaderRightChan)
+{
+    return readIntoBuffer (buffer, startSample, numSamples, readerStartSample, useReaderLeftChan, useReaderRightChan);
+}
+
+template <typename SampleType>
+bool AudioFormatReader::readIntoBuffer (AudioBuffer<SampleType>* buffer,
+                                        int startSample,
+                                        int numSamples,
+                                        int64 readerStartSample,
+                                        bool useReaderLeftChan,
+                                        bool useReaderRightChan)
 {
     jassert (buffer != nullptr);
     jassert (startSample >= 0 && startSample + numSamples <= buffer->getNumSamples());
@@ -168,9 +189,9 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
 
     if (numTargetChannels <= 2)
     {
-        int* dests[2] = { reinterpret_cast<int*> (buffer->getWritePointer (0, startSample)),
-                          reinterpret_cast<int*> (numTargetChannels > 1 ? buffer->getWritePointer (1, startSample) : nullptr) };
-        int* chans[3] = {};
+        SampleType* dests[2] = { buffer->getWritePointer (0, startSample),
+                                 numTargetChannels > 1 ? buffer->getWritePointer (1, startSample) : nullptr };
+        SampleType* chans[3] = {};
 
         if (useReaderLeftChan == useReaderRightChan)
         {
@@ -188,7 +209,7 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
             chans[1] = dests[0];
         }
 
-        if (! read (chans, 2, readerStartSample, numSamples, true))
+        if (! readImpl (chans, 2, readerStartSample, numSamples, true))
             return false;
 
         // if the target's stereo and the source is mono, dupe the first channel
@@ -196,26 +217,104 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
             && (chans[0] == nullptr || chans[1] == nullptr)
             && (dests[0] != nullptr && dests[1] != nullptr))
         {
-            memcpy (dests[1], dests[0], (size_t) numSamples * sizeof (float));
+            memcpy (dests[1], dests[0], (size_t) numSamples * sizeof (SampleType));
         }
-
-        if (! usesFloatingPointData)
-            convertFixedToFloat (dests, 2, numSamples);
 
         return true;
     }
 
+    const auto readChannels = [&] (SampleType** chans)
+    {
+        for (int j = 0; j < numTargetChannels; ++j)
+            chans[j] = buffer->getWritePointer (j, startSample);
+
+        return readImpl (chans, numTargetChannels, readerStartSample, numSamples, true);
+    };
+
     if (numTargetChannels <= 64)
     {
-        int* chans[65];
-        return readChannels (*this, chans, buffer, startSample, numSamples,
-                             readerStartSample, numTargetChannels, ! usesFloatingPointData);
+        SampleType* chans[64];
+        return readChannels (chans);
     }
 
-    HeapBlock<int*> chans (numTargetChannels + 1);
+    HeapBlock<SampleType*> chans (numTargetChannels);
+    return readChannels (chans.get());
+}
 
-    return readChannels (*this, chans, buffer, startSample, numSamples,
-                         readerStartSample, numTargetChannels, ! usesFloatingPointData);
+bool AudioFormatReader::readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile)
+{
+    // Subclasses must override either readSampleData() or the deprecated readSamples()
+    if (isInsideDefaultReadSampleData)
+    {
+        jassertfalse;
+        return false;
+    }
+
+    const ScopedValueSetter<bool> scope (isInsideDefaultReadSampleData, true);
+
+    constexpr int bufferSize = 4096;
+    const auto numDestChannels = (int) destChannels.getNumChannels();
+    const auto numChannelsToRead = (size_t) numDestChannels;
+
+    legacyReadBuffer.resize ((size_t) bufferSize * numChannelsToRead);
+    legacyReadChannels.resize (numChannelsToRead);
+
+    for (auto [index, channel] : enumerate (legacyReadChannels, size_t{}))
+        channel = legacyReadBuffer.data() + bufferSize * index;
+
+    while (destChannels.getNumFramesRemaining() > 0)
+    {
+        const auto numThisTime = (int) jmin (destChannels.getNumFramesRemaining(), (int64) bufferSize);
+
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        const auto ok = readSamples (legacyReadChannels.data(), numDestChannels, 0, startSampleInFile, numThisTime);
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+
+        if (! ok)
+            return false;
+
+        if (usesFloatingPointData)
+        {
+            destChannels.writeSamplesFrom ({ Span<const float* const> (reinterpret_cast<const float* const*> (legacyReadChannels.data()),
+                                                                       (size_t) numDestChannels),
+                                             numThisTime });
+        }
+        else
+        {
+            destChannels.writeSamplesFrom ({ Span<const int* const> (legacyReadChannels.data(), (size_t) numDestChannels), numThisTime });
+        }
+
+        startSampleInFile += numThisTime;
+    }
+
+    return true;
+}
+
+bool AudioFormatReader::readSamples (int* const* destChannels,
+                                     int numDestChannels,
+                                     int startOffsetInDestBuffer,
+                                     int64 startSampleInFile,
+                                     int numSamples)
+{
+    clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
+                                       startSampleInFile, numSamples, lengthInSamples);
+
+    if (numSamples <= 0 || numDestChannels <= 0)
+        return true;
+
+    const auto readInto = [&] (auto converter)
+    {
+        const auto ok = readSampleData (converter, startSampleInFile);
+        converter.writeSilence (converter.getNumFramesRemaining());
+        return ok;
+    };
+
+    if (usesFloatingPointData)
+    {
+        return readInto (ChannelsSlice { Span<float* const> (reinterpret_cast<float* const*> (destChannels), (size_t) numDestChannels), startOffsetInDestBuffer + numSamples }.advanced (startOffsetInDestBuffer));
+    }
+
+    return readInto (ChannelsSlice { Span<int* const> (destChannels, (size_t) numDestChannels), startOffsetInDestBuffer + numSamples }.advanced (startOffsetInDestBuffer));
 }
 
 void AudioFormatReader::readMaxLevels (int64 startSampleInFile, int64 numSamples,
@@ -448,32 +547,195 @@ void MemoryMappedAudioFormatReader::touchSample (int64 sample) const noexcept
 //==============================================================================
 #if JUCE_UNIT_TESTS
 
-struct AudioFormatReaderTests final : public UnitTest
+class AudioFormatReaderTests final : public UnitTest
 {
-    AudioFormatReaderTests()  : UnitTest ("AudioFormatReader", UnitTestCategories::audio) {}
-
-    struct TestReader final : public AudioFormatReader
-    {
-        explicit TestReader (int64 lengthInSamplesIn)  : AudioFormatReader (nullptr, "Test")
-        {
-            lengthInSamples = lengthInSamplesIn;
-            numChannels = 1;
-        }
-
-        bool readSamples (int* const* destChannels, int numDestChannels, int startOffsetInDestBuffer,
-                          int64 startSampleInFile, int numSamples) override
-        {
-            clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
-                                               startSampleInFile, numSamples, lengthInSamples);
-            numSamplesAvailable = numSamples;
-            return true;
-        }
-
-        int numSamplesAvailable = 0;
-    };
+public:
+    AudioFormatReaderTests() : UnitTest ("AudioFormatReader", UnitTestCategories::audio) {}
 
     void runTest() override
     {
+        const auto toDouble = [] (int value) { return (double) value / (1.0 + (double) 0x7fffffff); };
+        const auto toFloat  = [&] (int value) { return (float) toDouble (value); };
+
+        testCase ("Fixed point data is converted to doubles with full precision", [&]
+        {
+            const std::vector<int> samples { std::numeric_limits<int>::min(), -1234567, -1, 0, 1, 1234567, std::numeric_limits<int>::max() };
+            TestReader reader ({ samples }, false);
+
+            std::vector<double> dest (samples.size());
+            double* dests[] = { dest.data() };
+            expect (reader.read (dests, 1, 0, (int) samples.size(), false));
+
+            for (auto [index, value] : enumerate (samples, size_t{}))
+                expect (exactlyEqual (dest[index], toDouble (value)));
+        });
+
+        testCase ("Floating point data is converted to doubles exactly", [&]
+        {
+            const std::vector<float> samples { -1.0f, -0.1f, 0.0f, 0.1f, 0.7f, 1.0f, 2.5f };
+            TestReader reader ({ reinterpretToInt (samples) }, true);
+
+            std::vector<double> dest (samples.size());
+            double* dests[] = { dest.data() };
+            expect (reader.read (dests, 1, 0, (int) samples.size(), false));
+
+            for (auto [index, value] : enumerate (samples, size_t{}))
+                expect (exactlyEqual (dest[index], (double) value));
+        });
+
+        testCase ("Fixed point data is normalised when read through the float interface", [&]
+        {
+            const std::vector<int> samples { std::numeric_limits<int>::min(), -1234567, -1, 0, 1, 1234567, std::numeric_limits<int>::max() };
+            TestReader reader ({ samples }, false);
+
+            std::vector<float> dest (samples.size());
+            float* dests[] = { dest.data() };
+            expect (reader.read (dests, 1, 0, (int) samples.size()));
+
+            for (auto [index, value] : enumerate (samples, size_t{}))
+                expect (exactlyEqual (dest[index], toFloat (value)));
+
+            // The int interface returns the fixed point data unchanged
+            std::vector<int> intDest (samples.size());
+            int* intDests[] = { intDest.data() };
+            expect (reader.read (intDests, 1, 0, (int) samples.size(), false));
+            expect (intDest == samples);
+        });
+
+        testCase ("Floating point data read through the int interface contains float values", [&]
+        {
+            const std::vector<float> samples { -1.0f, -0.1f, 0.0f, 0.1f, 0.7f, 1.0f, 2.5f };
+            TestReader reader ({ reinterpretToInt (samples) }, true);
+
+            std::vector<int> dest (samples.size());
+            int* dests[] = { dest.data() };
+            expect (reader.read (dests, 1, 0, (int) samples.size(), false));
+            expect (dest == reinterpretToInt (samples));
+        });
+
+        testCase ("Reading doubles pads out-of-range regions with zeros and skips null channels", [&]
+        {
+            const std::vector<int> left  { 1000, 2000, 3000, 4000 };
+            const std::vector<int> right { 5000, 6000, 7000, 8000 };
+            TestReader reader ({ left, right }, false);
+
+            std::vector<double> dest (8, 1.0);
+            double* dests[] = { nullptr, dest.data() };
+            expect (reader.read (dests, 2, -2, 8, false));
+
+            // two samples of silence, the four samples of the right channel, then two more of silence
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto expected = (2 <= i && i < 6) ? toDouble (right[(size_t) (i - 2)]) : 0.0;
+                expect (exactlyEqual (dest[(size_t) i], expected));
+            }
+        });
+
+        testCase ("Reading doubles into an AudioBuffer copes with channel mismatches", [&]
+        {
+            const std::vector<int> left  { 1000, 2000, 3000 };
+            const std::vector<int> right { 5000, 6000, 7000 };
+            const std::vector<int> third { 9000, 10000, 11000 };
+
+            {
+                // a mono source read into a stereo buffer is duplicated
+                TestReader mono ({ left }, false);
+                AudioBuffer<double> buffer (2, 3);
+                expect (mono.read (&buffer, 0, 3, 0, true, true));
+
+                for (int i = 0; i < 3; ++i)
+                {
+                    expect (exactlyEqual (buffer.getSample (0, i), toDouble (left[(size_t) i])));
+                    expect (exactlyEqual (buffer.getSample (1, i), toDouble (left[(size_t) i])));
+                }
+            }
+
+            {
+                // only the right channel of a stereo source is read into a mono buffer
+                TestReader stereo ({ left, right }, false);
+                AudioBuffer<double> buffer (1, 3);
+                expect (stereo.read (&buffer, 0, 3, 0, false, true));
+
+                for (int i = 0; i < 3; ++i)
+                    expect (exactlyEqual (buffer.getSample (0, i), toDouble (right[(size_t) i])));
+            }
+
+            {
+                // more than two channels are read through the multi-channel path
+                TestReader multi ({ left, right, third }, false);
+                AudioBuffer<double> buffer (3, 5);
+                buffer.clear();
+                expect (multi.read (&buffer, 1, 3, 0, true, true));
+
+                for (int i = 0; i < 3; ++i)
+                {
+                    expect (exactlyEqual (buffer.getSample (0, i + 1), toDouble (left[(size_t) i])));
+                    expect (exactlyEqual (buffer.getSample (1, i + 1), toDouble (right[(size_t) i])));
+                    expect (exactlyEqual (buffer.getSample (2, i + 1), toDouble (third[(size_t) i])));
+                }
+
+                expect (exactlyEqual (buffer.getSample (0, 0), 0.0));
+                expect (exactlyEqual (buffer.getSample (0, 4), 0.0));
+            }
+        });
+
+        testCase ("AudioSubsectionReader forwards double-precision reads", [&]
+        {
+            const std::vector<int> samples { 100, 200, 300, 400, 500, 600 };
+            AudioSubsectionReader subsection (new TestReader ({ samples }, false), 2, 3, true);
+
+            std::vector<double> dest (5, 1.0);
+            double* dests[] = { dest.data() };
+            expect (subsection.read (dests, 1, 0, 5, false));
+
+            for (int i = 0; i < 5; ++i)
+            {
+                const auto expected = i < 3 ? toDouble (samples[(size_t) (i + 2)]) : 0.0;
+                expect (exactlyEqual (dest[(size_t) i], expected));
+            }
+        });
+
+        testCase ("Readers that only override the deprecated readSamples() can be read through read()", [&]
+        {
+            const std::vector<int> left  { 1000, 2000, 3000, 4000 };
+            const std::vector<int> right { 5000, 6000, 7000, 8000 };
+            LegacyReader reader ({ left, right });
+
+            AudioBuffer<float> floatBuffer (2, 6);
+            expect (reader.read (&floatBuffer, 0, 6, -1, true, true));
+
+            for (int i = 0; i < 6; ++i)
+            {
+                const auto inRange = 1 <= i && i < 5;
+                expect (exactlyEqual (floatBuffer.getSample (0, i), inRange ? toFloat (left [(size_t) (i - 1)]) : 0.0f));
+                expect (exactlyEqual (floatBuffer.getSample (1, i), inRange ? toFloat (right[(size_t) (i - 1)]) : 0.0f));
+            }
+
+            std::vector<double> dest (3);
+            double* dests[] = { nullptr, dest.data() };
+            expect (reader.read (dests, 2, 1, 3, false));
+
+            for (int i = 0; i < 3; ++i)
+                expect (exactlyEqual (dest[(size_t) i], toDouble (right[(size_t) (i + 1)])));
+        });
+
+        testCase ("The deprecated readSamples() can be called on readers that only override readSampleData()", [&]
+        {
+            const std::vector<int> left  { 1000, 2000, 3000, 4000 };
+            const std::vector<int> right { 5000, 6000, 7000, 8000 };
+            TestReader reader ({ left, right }, false);
+
+            std::vector<int> l (6, 1), r (6, 1);
+            int* dests[] = { l.data(), nullptr };
+
+            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+            expect (reader.readSamples (dests, 2, 1, 2, 4));
+            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+
+            expect (l == std::vector<int> { 1, 3000, 4000, 0, 0, 1 });
+            expect (r == std::vector<int> (6, 1));
+        });
+
         testCase ("clearSamplesBeyondAvailableLength limits a read to the available samples", [&]
         {
             constexpr int64 length = 10;
@@ -495,18 +757,119 @@ struct AudioFormatReaderTests final : public UnitTest
                                     TestCase { length + 1,            0 },
                                     TestCase { startBeyondIntRange,   0 } })
             {
-                TestReader reader { length };
+                LengthRecordingReader reader { length };
                 int samples[numRequested]{};
                 int* channels[] { samples };
 
-                expect (reader.read (channels, (int) std::size (channels), tc.start, numRequested, false));
+                JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+                expect (reader.readSamples (channels, (int) std::size (channels), 0, tc.start, numRequested));
+                JUCE_END_IGNORE_DEPRECATION_WARNINGS
+
                 expectEquals (reader.numSamplesAvailable, tc.numSamplesAvailable);
             }
         });
     }
+
+private:
+    // A reader implementing readSampleData(), whose data is either fixed point,
+    // or float values stored in the int vectors
+    struct TestReader final : public AudioFormatReader
+    {
+        TestReader (std::vector<std::vector<int>> data, bool isFloatingPoint)
+            : AudioFormatReader (nullptr, "test"), channelData (std::move (data))
+        {
+            sampleRate = 44100.0;
+            bitsPerSample = 32;
+            usesFloatingPointData = isFloatingPoint;
+            numChannels = (unsigned int) channelData.size();
+            lengthInSamples = (int64) channelData.front().size();
+        }
+
+        bool readSampleData (ChannelsSlice& dest, int64 startSampleInFile) override
+        {
+            std::vector<const int*> channels;
+
+            for (const auto& channel : channelData)
+                channels.push_back (channel.data() + startSampleInFile);
+
+            if (usesFloatingPointData)
+                dest.writeSamplesFrom ({ Span<const float* const> (reinterpret_cast<const float* const*> (channels.data()), channels.size()), dest.getNumFramesRemaining() });
+            else
+                dest.writeSamplesFrom ({ Span<const int* const> (channels.data(), channels.size()), dest.getNumFramesRemaining() });
+
+            return true;
+        }
+
+        std::vector<std::vector<int>> channelData;
+    };
+
+    // Mimics a reader that was written before readSampleData() was introduced
+    struct LegacyReader final : public AudioFormatReader
+    {
+        explicit LegacyReader (std::vector<std::vector<int>> data)
+            : AudioFormatReader (nullptr, "legacy"), channelData (std::move (data))
+        {
+            sampleRate = 44100.0;
+            bitsPerSample = 32;
+            usesFloatingPointData = false;
+            numChannels = (unsigned int) channelData.size();
+            lengthInSamples = (int64) channelData.front().size();
+        }
+
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        bool readSamples (int* const* destChannels,
+                          int numDestChannels,
+                          int startOffsetInDestBuffer,
+                          int64 startSampleInFile,
+                          int numSamples) override
+        {
+            clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
+                                               startSampleInFile, numSamples, lengthInSamples);
+
+            for (int ch = 0; ch < numDestChannels; ++ch)
+                if (auto* dest = destChannels[ch])
+                    for (int i = 0; i < numSamples; ++i)
+                        dest[startOffsetInDestBuffer + i] = channelData[(size_t) ch][(size_t) startSampleInFile + (size_t) i];
+
+            return true;
+        }
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+
+        std::vector<std::vector<int>> channelData;
+    };
+
+    // A legacy reader that records how many samples clearSamplesBeyondAvailableLength() left to read
+    struct LengthRecordingReader final : public AudioFormatReader
+    {
+        explicit LengthRecordingReader (int64 lengthInSamplesIn)  : AudioFormatReader (nullptr, "Test")
+        {
+            lengthInSamples = lengthInSamplesIn;
+            numChannels = 1;
+        }
+
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        bool readSamples (int* const* destChannels, int numDestChannels, int startOffsetInDestBuffer,
+                          int64 startSampleInFile, int numSamples) override
+        {
+            clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
+                                               startSampleInFile, numSamples, lengthInSamples);
+            numSamplesAvailable = numSamples;
+            return true;
+        }
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+
+        int numSamplesAvailable = 0;
+    };
+
+    static std::vector<int> reinterpretToInt (const std::vector<float>& floats)
+    {
+        std::vector<int> result (floats.size());
+        memcpy (result.data(), floats.data(), floats.size() * sizeof (float));
+        return result;
+    }
 };
 
-static const AudioFormatReaderTests audioFormatReaderTests;
+static AudioFormatReaderTests audioFormatReaderTests;
 
 #endif
 

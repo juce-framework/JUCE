@@ -485,9 +485,9 @@ public:
         static void test (UnitTest& unitTest, bool inPlace, Random& r)
         {
             const int numSamples = 2048;
-            int32 original [(size_t) numSamples],
-                  converted[(size_t) numSamples],
-                  reversed [(size_t) numSamples];
+            double original [(size_t) numSamples],
+                   converted[(size_t) numSamples],
+                   reversed [(size_t) numSamples];
 
             {
                 AudioData::Pointer<F1, E1, AudioData::NonInterleaved, AudioData::NonConst> d (original);
@@ -563,6 +563,7 @@ public:
             Test3 <FormatType, Endianness, AudioData::Int24>::test (unitTest, r);
             Test3 <FormatType, Endianness, AudioData::Int32>::test (unitTest, r);
             Test3 <FormatType, Endianness, AudioData::Float32>::test (unitTest, r);
+            Test3 <FormatType, Endianness, AudioData::Float64>::test (unitTest, r);
         }
     };
 
@@ -589,6 +590,46 @@ public:
         Test1 <AudioData::Int32>::test (*this, r);
         beginTest ("Round-trip conversion: Float32");
         Test1 <AudioData::Float32>::test (*this, r);
+        beginTest ("Round-trip conversion: Float64");
+        Test1 <AudioData::Float64>::test (*this, r);
+
+        beginTest ("Double-precision access");
+        {
+            using Int32Source    = AudioData::Pointer<AudioData::Int32,   AudioData::NativeEndian, AudioData::NonInterleaved, AudioData::Const>;
+            using Int32Dest      = AudioData::Pointer<AudioData::Int32,   AudioData::NativeEndian, AudioData::NonInterleaved, AudioData::NonConst>;
+            using Float64Source  = AudioData::Pointer<AudioData::Float64, AudioData::NativeEndian, AudioData::NonInterleaved, AudioData::Const>;
+            using Float64Dest    = AudioData::Pointer<AudioData::Float64, AudioData::NativeEndian, AudioData::NonInterleaved, AudioData::NonConst>;
+
+            const int32 values[] = { std::numeric_limits<int32>::min(), -1234567, -1, 0, 1, 1234567, std::numeric_limits<int32>::max() };
+            constexpr auto numValues = numElementsInArray (values);
+
+            double converted[numValues] = {};
+            int32 reversed[numValues] = {};
+
+            Float64Dest (converted).convertSamples (Int32Source (values), numValues);
+
+            for (int i = 0; i < numValues; ++i)
+                expect (exactlyEqual (converted[i], (double) values[i] / (1.0 + (double) 0x7fffffff)));
+
+            Int32Dest (reversed).convertSamples (Float64Source (converted), numValues);
+
+            for (int i = 0; i < numValues; ++i)
+            {
+                // int to float divides by 1 + maxValue to avoid clipping [int::min(), int::max()]
+                // float to int multiplies only by maxValue to avoid clipping [-1.0, 1.0],
+                // thus, the roundtrip isn't perfect and the truncated value may be off by 1.
+                expect (std::abs ((int64) reversed[i] - (int64) values[i]) <= 1);
+            }
+
+            // Copying between 64-bit formats with different endianness should preserve the full value
+            double bigEndianValue = 0.0, nativeValue = 0.0;
+            AudioData::Pointer<AudioData::Float64, AudioData::BigEndian, AudioData::NonInterleaved, AudioData::NonConst> bigEndian (&bigEndianValue);
+            bigEndian.setAsDouble (0.1);
+            expect (exactlyEqual (bigEndian.getAsDouble(), 0.1));
+
+            Float64Dest (&nativeValue).convertSamples (AudioData::Pointer<AudioData::Float64, AudioData::BigEndian, AudioData::NonInterleaved, AudioData::Const> (&bigEndianValue), 1);
+            expect (exactlyEqual (nativeValue, 0.1));
+        }
 
         using Format = AudioData::Format<AudioData::Float32, AudioData::NativeEndian>;
 

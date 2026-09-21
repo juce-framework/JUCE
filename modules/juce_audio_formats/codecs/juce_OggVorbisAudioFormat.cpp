@@ -137,21 +137,16 @@ public:
     }
 
     //==============================================================================
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      int64 startSampleInFile, int numSamples) override
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
     {
         const auto getBufferedRange = [this] { return bufferedRange; };
 
-        const auto readFromReservoir = [this, &destSamples, &numDestChannels, &startOffsetInDestBuffer, &startSampleInFile] (const Range<int64> rangeToRead)
+        const auto readFromReservoir = [this, &destChannels] (const Range<int64> rangeToRead)
         {
-            const auto bufferIndices = rangeToRead - bufferedRange.getStart();
-            const auto writePos = (int64) startOffsetInDestBuffer + (rangeToRead.getStart() - startSampleInFile);
-
-            for (int i = jmin (numDestChannels, reservoir.getNumChannels()); --i >= 0;)
-                if (destSamples[i] != nullptr)
-                    memcpy (destSamples[i] + writePos,
-                            reservoir.getReadPointer (i) + bufferIndices.getStart(),
-                            (size_t) bufferIndices.getLength() * sizeof (float));
+            destChannels.writeSamplesFrom (ConstChannelsSlice { Span<const float* const> (reservoir.getArrayOfReadPointers(), (size_t) reservoir.getNumChannels()),
+                                                                reservoir.getNumSamples() }
+                .advanced (rangeToRead.getStart() - bufferedRange.getStart())
+                .withClampedLengthInFrames (rangeToRead.getLength()));
         };
 
         const auto fillReservoir = [this] (int64 requestedStart)
@@ -201,16 +196,10 @@ public:
                 reservoir.clear (offset, numToRead);
         };
 
-        const auto remainingSamples = Reservoir::doBufferedRead (Range<int64> { startSampleInFile, startSampleInFile + numSamples },
-                                                                 getBufferedRange,
-                                                                 readFromReservoir,
-                                                                 fillReservoir);
-
-        if (! remainingSamples.isEmpty())
-            for (int i = numDestChannels; --i >= 0;)
-                if (destSamples[i] != nullptr)
-                    zeromem (destSamples[i] + startOffsetInDestBuffer + (remainingSamples.getStart() - startSampleInFile),
-                             (size_t) remainingSamples.getLength() * sizeof (int));
+        Reservoir::doBufferedRead (Range<int64> { startSampleInFile, startSampleInFile + destChannels.getNumFramesRemaining() },
+                                   getBufferedRange,
+                                   readFromReservoir,
+                                   fillReservoir);
 
         return true;
     }
@@ -345,25 +334,16 @@ public:
     }
 
     //==============================================================================
-    bool write (const int** samplesToWrite, int numSamples) override
+    bool writeSampleData (ConstChannelsSlice& source) override
     {
-        if (numSamples > 0)
-        {
-            const double gain = 1.0 / 0x80000000u;
-            float** const vorbisBuffer = vorbis_analysis_buffer (&vd, numSamples);
+        const auto numSamples = (int) source.getNumFramesRemaining();
 
-            for (int i = (int) numChannels; --i >= 0;)
-            {
-                if (auto* dst = vorbisBuffer[i])
-                {
-                    if (const int* src = samplesToWrite [i])
-                    {
-                        for (int j = 0; j < numSamples; ++j)
-                            dst[j] = (float) (src[j] * gain);
-                    }
-                }
-            }
-        }
+        // Passing zero samples to vorbis_analysis_wrote() would mark the end of the stream
+        if (numSamples <= 0)
+            return true;
+
+        float** const vorbisBuffer = vorbis_analysis_buffer (&vd, numSamples);
+        source.readSamplesInto ({ Span<float* const> (vorbisBuffer, (size_t) numChannels), numSamples });
 
         writeSamples (numSamples);
         return true;

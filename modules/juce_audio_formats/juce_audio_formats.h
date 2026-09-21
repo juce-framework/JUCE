@@ -155,6 +155,7 @@
 #endif
 
 //==============================================================================
+#include "format/juce_ChannelsSlice.h"
 #include "format/juce_AudioFormatReader.h"
 #include "format/juce_AudioFormatWriterOptions.h"
 #include "format/juce_AudioFormatWriter.h"

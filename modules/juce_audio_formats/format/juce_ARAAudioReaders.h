@@ -55,7 +55,7 @@ class AudioProcessor;
    renderer can just keep reading and will be seeing proper samples again once sample access is
    re-enabled.
 
-   If desired, the code calling readSamples() can also implement proper signaling of any read error
+   If desired, the code calling readSampleData() can also implement proper signaling of any read error
    to the document controller thread to trigger rebuilding the reader as needed. This will typically
    be done when implementing audio source analysis: if there is an error upon reading the samples
    that cannot be resolved within a reasonable timeout, then the analysis would be aborted. The
@@ -92,11 +92,7 @@ public:
 
     ~ARAAudioSourceReader() override;
 
-    bool readSamples (int* const* destSamples,
-                      int numDestChannels,
-                      int startOffsetInDestBuffer,
-                      int64 startSampleInFile,
-                      int numSamples) override;
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override;
 
     /** Returns true as long as the reader's underlying ARAAudioSource remains accessible and its
         sample content is not changed.
@@ -121,6 +117,9 @@ private:
     std::unique_ptr<ARA::PlugIn::HostAudioReader> hostReader;
     ReadWriteLock lock;
     std::vector<void*> tmpPtrs;
+    std::vector<float> sampleBuffer;
+
+    static constexpr int maximumBlockSize = 4 * 1024;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ARAAudioSourceReader)
 };
@@ -175,11 +174,7 @@ public:
     */
     void invalidate();
 
-    bool readSamples (int* const* destSamples,
-                      int numDestChannels,
-                      int startOffsetInDestBuffer,
-                      int64 startSampleInFile,
-                      int numSamples) override;
+    bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override;
 
     void willUpdatePlaybackRegionProperties (ARAPlaybackRegion* playbackRegion,
                                              ARAPlaybackRegion::PropertiesPtr newProperties) override;
@@ -193,6 +188,7 @@ public:
 private:
     std::unique_ptr<ARAPlaybackRenderer> playbackRenderer;
     AudioPlayHead::PositionInfo positionInfo;
+    AudioBuffer<float> renderBuffer;
     ReadWriteLock lock;
 
     static constexpr int maximumBlockSize = 4 * 1024;

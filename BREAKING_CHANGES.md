@@ -1,5 +1,70 @@
 # JUCE breaking changes
 
+# Version 9.0.8
+
+## Change
+
+AudioFormatReader::readSamples() has been deprecated and is no longer pure
+virtual. Subclasses should override the new AudioFormatReader::readSampleData()
+instead, which receives a ChannelsSlice that takes care of converting the
+reader's native sample type into the type requested by the caller.
+
+**Possible Issues**
+
+Code that subclasses AudioFormatReader and overrides readSamples() will now
+emit deprecation warnings. Builds that treat warnings as errors will fail to
+compile. Code that calls readSamples() directly will also emit deprecation
+warnings.
+
+**Workaround**
+
+Override readSampleData() instead of readSamples(), passing the samples to
+ChannelsSlice::writeSamplesFrom() or
+ChannelsSlice::writeInterleavedSamplesFrom() in whichever supported format is
+closest to the reader's native data. Call one of the AudioFormatReader::read()
+overloads instead of calling readSamples() directly.
+
+**Rationale**
+
+readSamples() could only deliver samples as either 32-bit integers or 32-bit
+floats, which made it impossible to read 64-bit audio files, or 32-bit integer
+files into double-precision buffers, without losing precision. readSampleData()
+decouples the format in which a reader produces samples from the format in
+which the caller wants to receive them.
+
+
+## Change
+
+AudioFormatWriter::write() has been deprecated and is no longer pure virtual.
+Subclasses should override the new AudioFormatWriter::writeSampleData()
+instead, which receives a ConstChannelsSlice that takes care of converting the
+samples provided by the caller into the writer's native sample type.
+
+**Possible Issues**
+
+Code that subclasses AudioFormatWriter and overrides write() will now emit
+deprecation warnings. Builds that treat warnings as errors will fail to
+compile. Code that calls write() directly will also emit deprecation warnings.
+
+**Workaround**
+
+Override writeSampleData() instead of write(), pulling the samples out of the
+source with ConstChannelsSlice::readSamplesInto() or
+ConstChannelsSlice::readInterleavedSamplesInto() in whichever supported format
+is closest to the writer's native data. Instead of calling write() directly,
+wrap the samples in a ConstChannelsSlice and pass it to writeSampleData(), or
+use one of the writeFromAudioSampleBuffer(), writeFromFloatArrays() or
+writeFromDoubleArrays() helpers.
+
+**Rationale**
+
+write() could only accept samples as either 32-bit integers or 32-bit floats,
+which made it impossible to write 64-bit audio files, or double-precision
+buffers into 32-bit integer files, without losing precision. writeSampleData()
+decouples the format in which the caller provides samples from the format in
+which the writer stores them, mirroring AudioFormatReader::readSampleData().
+
+
 # Version 9.0.6
 
 ## Change
