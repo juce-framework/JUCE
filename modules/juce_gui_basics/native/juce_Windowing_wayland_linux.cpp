@@ -236,8 +236,6 @@ public:
     {
         JUCE_ASSERT_MESSAGE_MANAGER_IS_LOCKED
 
-        initialToplevelOwner = getActiveToplevelOwnerCandidate();
-
         auto* windowSystem = WaylandWindowSystem::getInstance();
 
         if (! windowSystem->isWaylandAvailable())
@@ -594,11 +592,6 @@ public:
 
     void toFront (bool makeActive) override
     {
-        // TooltipWindow calls toFront when retargeting a visible tooltip, even if its bounds are unchanged.
-        if (visible && isWaylandHoverPopup (getStyleFlags()))
-            if (auto* popupRole = getPopupRole())
-                showPopup (*popupRole);
-
         // Wayland cannot arbitrarily raise a surface, so update JUCE's window bookkeeping only.
         if (makeActive)
             grabFocus();
@@ -609,6 +602,11 @@ public:
     void toBehind (ComponentPeer*) override
     {
         // Wayland has no request for placing one surface behind another.
+    }
+
+    void associationChanged() override
+    {
+        updateToplevelRelationship();
     }
 
     bool isFocused() const override
@@ -1409,41 +1407,47 @@ private:
             || dynamic_cast<const DialogWindow*> (&component) != nullptr;
     }
 
-    Component* getActiveToplevelOwnerCandidate() const
-    {
-        auto* active = TopLevelWindow::getActiveTopLevelWindow();
-
-        if (active == nullptr || active == component.getTopLevelComponent() || active->getPeer() == this)
-            return nullptr;
-
-        return active;
-    }
-
+    // Wayland cannot raise a window, so a dialog is kept on top by attaching it to the window it
+    // was opened from. That window is remembered, because the dialog may have no associated
+    // component, or may outlive it.
     void captureDialogOwner()
     {
-        if (! isDialogToplevel() || dialogOwner != nullptr)
-            return;
+        // A dialog can be shown without any input, while the pointer is over another window, so
+        // the focused window is preferred to the window that last received input.
+        if (dialogOwner == nullptr && isDialogToplevel())
+            if (auto* toplevel = findOwnerToplevel (DefaultOwner::focusedComponent))
+                dialogOwner = &toplevel->getComponent();
+    }
 
-        auto* candidate = getActiveToplevelOwnerCandidate();
+    WaylandComponentPeer* findOwnerToplevel (DefaultOwner preferred) const
+    {
+        if (auto* associatedToplevel = findToplevelPeerContaining (getAssociatedComponent()))
+            return associatedToplevel;
 
-        if (candidate == nullptr)
-            candidate = initialToplevelOwner.get();
+        return findToplevelPeerContaining (findDefaultOwner (component, preferred));
+    }
 
-        auto* candidatePeer = candidate != nullptr ? dynamic_cast<WaylandComponentPeer*> (candidate->getPeer()) : nullptr;
-
-        if (candidatePeer != nullptr && ! candidatePeer->ownerChainContains (*this))
-            dialogOwner = candidate->getTopLevelComponent();
+    static WaylandComponentPeer* findToplevelPeerContaining (Component* c)
+    {
+        auto* peer = c != nullptr ? dynamic_cast<WaylandComponentPeer*> (c->getPeer()) : nullptr;
+        return peer != nullptr ? findPeer (peer->getToplevelSurface()) : nullptr;
     }
 
     WaylandComponentPeer* getWaylandOwnerPeer() const
     {
-        return dialogOwner != nullptr ? dynamic_cast<WaylandComponentPeer*> (dialogOwner->getPeer()) : nullptr;
+        auto* associatedToplevel = findToplevelPeerContaining (getAssociatedComponent());
+        auto* owner = associatedToplevel != nullptr ? associatedToplevel : findToplevelPeerContaining (dialogOwner.get());
+        return owner != this ? owner : nullptr;
     }
 
     bool ownerChainContains (const WaylandComponentPeer& peer) const
     {
+        std::set<const WaylandComponentPeer*> visited;
+
+        // An association made after a dialog was given a default owner can close a loop, which is
+        // reported as containing the peer so that nothing is attached to the chain.
         for (auto* p = this; p != nullptr; p = p->getWaylandOwnerPeer())
-            if (p == &peer)
+            if (p == &peer || ! visited.insert (p).second)
                 return true;
 
         return false;
@@ -1456,7 +1460,13 @@ private:
         if (toplevelRole == nullptr || toplevelRole->toplevel == nullptr)
             return false;
 
-        auto* ownerPeer = getWaylandOwnerPeer();
+        // Making a toplevel the parent of one of its own ancestors is a protocol error.
+        auto* ownerPeer = std::invoke ([&]() -> WaylandComponentPeer*
+        {
+            auto* owner = getWaylandOwnerPeer();
+            return owner != nullptr && ! owner->ownerChainContains (*this) ? owner : nullptr;
+        });
+
         auto* ownerToplevel = ownerPeer != nullptr ? ownerPeer->getToplevel() : nullptr;
         auto* xdgToplevel = toplevelRole->toplevel->getXdgToplevel();
         auto* ownerXdgToplevel = ownerToplevel != nullptr ? ownerToplevel->getXdgToplevel() : nullptr;
@@ -1546,30 +1556,10 @@ private:
 
     bool resolvePopupOwner (PopupRole& popupRole)
     {
-        // Popups keep their first owner. Only hover popups may switch toplevels when reused.
-        if (popupRole.owner.has_value() && ! isWaylandHoverPopup (getStyleFlags()))
-            return popupRole.owner->toplevel != nullptr;
+        if (auto* toplevel = findOwnerToplevel (DefaultOwner::lastInputWindow))
+            popupRole.owner = PopupRole::Owner { toplevel };
 
-        auto* windowSystem = WaylandWindowSystem::getInstance();
-        const auto owner = windowSystem->findPopupOwner (getStyleFlags());
-
-        if (! owner.has_value())
-            return popupRole.owner.has_value() && popupRole.owner->toplevel != nullptr;
-
-        auto* toplevel = findPeer (owner->toplevelSurface);
-
-        if (toplevel == nullptr)
-            return false;
-
-        if (popupRole.owner.has_value() && popupRole.owner->toplevel.get() == toplevel)
-            return true;
-
-        // A visible tooltip may be reused over another window without recreating its peer.
-        if (popupRole.popup != nullptr)
-            hidePopup (popupRole);
-
-        popupRole.owner = PopupRole::Owner { toplevel };
-        return true;
+        return popupRole.owner.has_value() && popupRole.owner->toplevel != nullptr;
     }
 
     bool createPopup (PopupRole& popupRole)
@@ -2135,6 +2125,8 @@ private:
 
     void keyStateChanged (bool isDown) override
     {
+        LinuxInputState::get().inputReceived (component);
+
         const WeakReference<WaylandComponentPeer> deletionChecker { this };
         handleKeyUpOrDown (isDown);
 
@@ -2164,6 +2156,7 @@ private:
 
     void pointerMoved (Point<float> position, int64 time) override
     {
+        LinuxInputState::get().inputReceived (component);
         handleMouseEvent (MouseInputSource::InputSourceType::mouse, convertPointerPositionToLogical (position),
                           ModifierKeys::getCurrentModifiers(), MouseInputSource::defaultPressure,
                           MouseInputSource::defaultOrientation, time);
@@ -2181,6 +2174,8 @@ private:
 
     void pointerButton (Point<float> position, bool pressed, int64 time) override
     {
+        LinuxInputState::get().inputReceived (component);
+
         if (pressed)
         {
             toFront (true);
@@ -2197,6 +2192,7 @@ private:
 
     void pointerWheel (Point<float> position, const MouseWheelDetails& wheel, int64 time) override
     {
+        LinuxInputState::get().inputReceived (component);
         handleMouseWheel (MouseInputSource::InputSourceType::mouse, convertPointerPositionToLogical (position), time, wheel);
     }
 
@@ -2339,6 +2335,7 @@ private:
 
     void touchEvent (int touchIndex, Point<float> position, ModifierKeys mods, int64 time) override
     {
+        LinuxInputState::get().inputReceived (component);
         handleMouseEvent (MouseInputSource::InputSourceType::touch, convertPointerPositionToLogical (position), mods,
                           MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
                           time, {}, touchIndex);
@@ -2411,7 +2408,7 @@ private:
 
     void waylandToplevelMapped (ComponentPeer& peer) override
     {
-        if (dialogOwner != nullptr && dialogOwner->getPeer() == &peer)
+        if (getWaylandOwnerPeer() == &peer)
         {
             if (auto* toplevelRole = getToplevelRole())
                 toplevelRole->relationship.invalidateParent();
@@ -2452,7 +2449,6 @@ private:
     WaylandResizeAxesTracker resizeAxesTracker;
     WaylandSurfaceScale surfaceScale;
     WaylandSurfaceOutputs surfaceOutputs;
-    WeakReference<Component> initialToplevelOwner;
     WeakReference<Component> dialogOwner;
 
     detail::WaylandPeerDiagnostics diagnostics;

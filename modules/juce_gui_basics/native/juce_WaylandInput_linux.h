@@ -411,13 +411,6 @@ private:
         juce_wchar character;
     };
 
-    struct InputEvent
-    {
-        // Key events may be delivered to a different peer from the native focus surface that supplied the grab serial.
-        wl_surface* targetSurface = nullptr;
-        std::optional<WaylandPopupTrigger> trigger;
-    };
-
     enum class PressDevice { pointer, keyboard, touch };
 
     struct RetainedPress
@@ -477,7 +470,6 @@ private:
     void stopKeyRepeat();
     void timerCallback() override;
 
-    wl_surface* findSurfaceForListener (const WaylandInputHandlerListener*) const;
     WaylandInputHandlerListener* findKeyEventTarget() const;
 
     static std::optional<WaylandPopupTrigger> makePopupTrigger (wl_surface*, std::optional<uint32_t> serial);
@@ -515,7 +507,7 @@ private:
     std::unique_ptr<wl_callback, FunctionPointerDestructor<WaylandProtocol::wlCallbackDestroy>> focusLossSync;
 
     // Restored after nested callbacks so popup creation sees the event that caused it.
-    InputEvent currentInputEvent;
+    std::optional<WaylandPopupTrigger> currentTrigger;
 
     // Keep the last press for popups that open asynchronously from it, such as ComboBox menus.
     std::optional<RetainedPress> retainedPress;

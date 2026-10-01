@@ -1023,11 +1023,6 @@ void WaylandWindowSystem::externalDragEnded()
     inputHandler->externalDragEnded();
 }
 
-std::optional<WaylandPopupOwner> WaylandWindowSystem::findPopupOwner (int styleFlags)
-{
-    return inputHandler != nullptr ? findWaylandPopupOwner (inputHandler->getPopupContext(), styleFlags) : std::nullopt;
-}
-
 std::optional<WaylandPopupParent> WaylandWindowSystem::findPopupParent (wl_surface* toplevelSurface, WaylandPopupGrab grab)
 {
     return inputHandler != nullptr ? findWaylandPopupParent (inputHandler->getPopupContext(), toplevelSurface, grab)

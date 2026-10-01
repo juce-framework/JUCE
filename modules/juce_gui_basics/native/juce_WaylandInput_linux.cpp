@@ -542,8 +542,8 @@ void WaylandInputHandler::removeListener (WaylandInputHandlerListener& listener)
     if (removedPeerFocus)
         peerFocusListener = nullptr;
 
-    // The current event needs no matching cleanup because it only lives inside a dispatch
-    // scope, and its surfaces are only used as lookup keys.
+    // The current trigger needs no matching cleanup because it only lives inside a dispatch
+    // scope, and its surface is only used as a lookup key.
     if (retainedPress.has_value() && retainedPress->trigger.surface == it->surface)
         retainedPress.reset();
 
@@ -696,8 +696,8 @@ void WaylandInputHandler::dragHandedToCompositor (wl_surface* surface)
 
 std::optional<WaylandPopupTrigger> WaylandInputHandler::getAvailablePopupTrigger()
 {
-    if (currentInputEvent.trigger.has_value() && currentInputEvent.trigger->grabSerial->isAvailable())
-        return currentInputEvent.trigger;
+    if (currentTrigger.has_value() && currentTrigger->grabSerial->isAvailable())
+        return currentTrigger;
 
     if (retainedPress.has_value() && retainedPress->trigger.grabSerial->isAvailable())
         return retainedPress->trigger;
@@ -716,26 +716,6 @@ WaylandPopupContext WaylandInputHandler::getPopupContext()
         result.surfaces.push_back ({ entry.surface, entry.listener });
 
     result.trigger = getAvailablePopupTrigger();
-    result.pointerSurface = pointerFocus.has_value() ? pointerFocus->surface : nullptr;
-    result.inputSurface = std::invoke ([&]() -> wl_surface*
-    {
-        if (currentInputEvent.targetSurface != nullptr)
-            return currentInputEvent.targetSurface;
-
-        if (currentInputEvent.trigger.has_value())
-            return currentInputEvent.trigger->surface;
-
-        if (result.trigger.has_value())
-            return result.trigger->surface;
-
-        if (nativeKeyboardFocus.has_value())
-            return nativeKeyboardFocus->surface;
-
-        if (pointerFocus.has_value())
-            return pointerFocus->surface;
-
-        return nullptr;
-    });
     return result;
 }
 
@@ -766,8 +746,8 @@ std::optional<WaylandPopupTrigger> WaylandInputHandler::makePopupTrigger (wl_sur
 
 void WaylandInputHandler::retainCurrentPressForPopup (PressDevice device)
 {
-    if (currentInputEvent.trigger.has_value())
-        retainedPress = RetainedPress { *currentInputEvent.trigger, device };
+    if (currentTrigger.has_value())
+        retainedPress = RetainedPress { *currentTrigger, device };
 }
 
 // A retained press cannot authorise a popup grab after the seat loses the corresponding input capability.
@@ -775,7 +755,7 @@ void WaylandInputHandler::dropRetainedPress (PressDevice device)
 {
     if (retainedPress.has_value() && retainedPress->device == device)
     {
-        // The current input event or a popup context may still share this serial.
+        // The current trigger or a popup context may still share this serial.
         retainedPress->trigger.grabSerial->claim();
         retainedPress.reset();
     }
@@ -968,10 +948,8 @@ void WaylandInputHandler::onPointerButton (uint32_t serial, uint32_t time, uint3
             dragState = std::monostate{};
     }
 
-    const ScopedValueSetter eventScope { currentInputEvent, InputEvent {
-        pointerFocus->surface,
-        makePopupTrigger (pointerFocus->surface, pressed ? std::optional { serial } : std::nullopt)
-    } };
+    const ScopedValueSetter triggerScope { currentTrigger,
+                                         makePopupTrigger (pointerFocus->surface, pressed ? std::optional { serial } : std::nullopt) };
 
     if (pressed)
         retainCurrentPressForPopup (PressDevice::pointer);
@@ -995,17 +973,13 @@ void WaylandInputHandler::onPointerFrame()
     // may remove the peer.
     for (const auto& wheel : wheelDetails)
         if (wheel.has_value() && pointerFocus.has_value())
-        {
-            const ScopedValueSetter eventScope { currentInputEvent, InputEvent { pointerFocus->surface, std::nullopt } };
             pointerFocus->listener.pointerWheel (lastPointerPos, *wheel, getEventTimeMs (lastPointerTimeMs));
-        }
 }
 
 void WaylandInputHandler::dispatchPointerMotion()
 {
     if (pointerFocus.has_value())
     {
-        const ScopedValueSetter eventScope { currentInputEvent, InputEvent { pointerFocus->surface, std::nullopt } };
         lastPointerGlobalPos = pointerFocus->listener.convertPointerPositionToGlobal (lastPointerPos);
         pointerFocus->listener.pointerMoved (lastPointerPos, getEventTimeMs (lastPointerTimeMs));
     }
@@ -1218,11 +1192,9 @@ void WaylandInputHandler::onKey (uint32_t serial, uint32_t, uint32_t key, uint32
     if (down)
         reportInputSerial (nativeKeyboardFocus.has_value() ? nativeKeyboardFocus->surface : nullptr, serial);
 
-    const ScopedValueSetter eventScope { currentInputEvent, InputEvent {
-        findSurfaceForListener (findKeyEventTarget()),
-        makePopupTrigger (nativeKeyboardFocus.has_value() ? nativeKeyboardFocus->surface : nullptr,
-                          down ? std::optional { serial } : std::nullopt)
-    } };
+    const ScopedValueSetter triggerScope { currentTrigger,
+                                         makePopupTrigger (nativeKeyboardFocus.has_value() ? nativeKeyboardFocus->surface : nullptr,
+                                                           down ? std::optional { serial } : std::nullopt) };
 
     if (down && ! repeated)
         retainCurrentPressForPopup (PressDevice::keyboard);
@@ -1348,15 +1320,6 @@ WaylandInputHandlerListener* WaylandInputHandler::findListenerForSurface (wl_sur
     return nullptr;
 }
 
-wl_surface* WaylandInputHandler::findSurfaceForListener (const WaylandInputHandlerListener* listener) const
-{
-    for (const auto& entry : surfaceListeners)
-        if (entry.listener == listener)
-            return entry.surface;
-
-    return nullptr;
-}
-
 WaylandInputHandlerListener* WaylandInputHandler::findKeyEventTarget() const
 {
     auto* target = nativeKeyboardFocus.has_value() ? &nativeKeyboardFocus->listener : nullptr;
@@ -1407,9 +1370,7 @@ void WaylandInputHandler::dispatchTouchEvent (wl_surface* surface, int touchInde
                 dragState = std::monostate{};
         }
 
-        const ScopedValueSetter eventScope { currentInputEvent, InputEvent {
-            surface, makePopupTrigger (surface, popupGrabSerial)
-        } };
+        const ScopedValueSetter triggerScope { currentTrigger, makePopupTrigger (surface, popupGrabSerial) };
 
         if (popupGrabSerial.has_value())
             retainCurrentPressForPopup (PressDevice::touch);
@@ -1638,7 +1599,7 @@ struct TestInputListener final : WaylandInputHandlerListener
         lastPointerButtonWasPressed = pressed;
         NullCheckedInvocation::invoke (onPointerButton);
     }
-    void pointerWheel (Point<float>, const MouseWheelDetails&, int64) override { NullCheckedInvocation::invoke (onPointerWheel); }
+    void pointerWheel (Point<float>, const MouseWheelDetails&, int64) override {}
     Point<float> convertPointerPositionToGlobal (Point<float> position) override { return position; }
     int getPointerCursorScale() const override { return 1; }
     void touchEvent (int, Point<float>, ModifierKeys, int64) override {}
@@ -1658,7 +1619,7 @@ struct TestInputListener final : WaylandInputHandlerListener
     int focusGains = 0, focusLosses = 0;
     std::function<void()> onFocusLost, onModifierKeysChanged;
     std::optional<WaylandPopupParentCandidate> candidate;
-    std::function<void()> onPointerButton, onPointerMoved, onPointerWheel;
+    std::function<void()> onPointerButton, onPointerMoved;
     int keyStateChanges = 0, keyPresses = 0;
     int pointerButtonCalls = 0;
     bool lastPointerButtonWasPressed = false;
@@ -2498,115 +2459,59 @@ public:
             expect (! state.getKeyboardBackend().has_value());
         });
 
-        testCase ("Keyboard focus is preferred to pointer focus when no input event or grab trigger is available", [&]
-        {
-            TestInputDelegate delegate;
-            TestInputListener keyboardWindow, pointerWindow;
-            WaylandInputHandler handler { delegate };
-            auto* keyboardSurface = fakeHandle<wl_surface> (1);
-            auto* pointerSurface = fakeHandle<wl_surface> (2);
-            handler.addListener (keyboardSurface, keyboardWindow);
-            handler.addListener (pointerSurface, pointerWindow);
-            handler.onKeyboardEnter (keyboardSurface, {});
-            handler.onPointerEnter (1, pointerSurface, 0, 0);
-            const auto context = handler.getPopupContext();
-            expect (context.pointerSurface == pointerSurface);
-            expect (context.inputSurface == keyboardSurface);
-            expect (! context.trigger.has_value());
-
-            handler.onKeyboardLeave (nullptr);
-            expect (handler.getPopupContext().inputSurface == pointerSurface);
-        });
-
-        testCase ("A pointer callback keeps its input surface after its grab serial is claimed", [&]
+        testCase ("A grab serial claimed during a pointer callback is not offered again", [&]
         {
             const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
             const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
             TestInputDelegate delegate;
-            TestInputListener keyboardWindow, pointerWindow;
+            TestInputListener listener;
             WaylandInputHandler handler { delegate };
-            auto* keyboardSurface = fakeHandle<wl_surface> (1);
-            auto* pointerSurface = fakeHandle<wl_surface> (2);
-            handler.addListener (keyboardSurface, keyboardWindow);
-            handler.addListener (pointerSurface, pointerWindow);
-            handler.onKeyboardEnter (keyboardSurface, {});
-            handler.onPointerEnter (1, pointerSurface, 0, 0);
-            pointerWindow.onPointerButton = [&]
+            auto* surface = fakeHandle<wl_surface> (1);
+            handler.addListener (surface, listener);
+            handler.onPointerEnter (1, surface, 0, 0);
+            listener.onPointerButton = [&]
             {
                 const auto beforeClaim = handler.getPopupContext();
-                expect (beforeClaim.trigger.has_value() && beforeClaim.trigger->surface == pointerSurface);
+                expect (beforeClaim.trigger.has_value() && beforeClaim.trigger->surface == surface);
 
                 if (beforeClaim.trigger.has_value())
                     expect (beforeClaim.trigger->grabSerial->claim() == std::optional<uint32_t> { 42 });
 
-                const auto afterClaim = handler.getPopupContext();
-                expect (afterClaim.inputSurface == pointerSurface);
-                expect (! afterClaim.trigger.has_value());
+                expect (! handler.getPopupContext().trigger.has_value());
             };
             handler.onPointerButton (42, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
-            expectEquals (pointerWindow.pointerButtonCalls, 1);
-            expect (handler.getPopupContext().inputSurface == keyboardSurface);
+            expectEquals (listener.pointerButtonCalls, 1);
         });
 
-        testCase ("Pointer motion selects the pointer surface while another window has keyboard focus", [&]
-        {
-            TestInputDelegate delegate;
-            TestInputListener keyboardWindow, pointerWindow;
-            WaylandInputHandler handler { delegate };
-            auto* keyboardSurface = fakeHandle<wl_surface> (1);
-            auto* pointerSurface = fakeHandle<wl_surface> (2);
-            handler.addListener (keyboardSurface, keyboardWindow);
-            handler.addListener (pointerSurface, pointerWindow);
-            handler.onKeyboardEnter (keyboardSurface, {});
-            handler.onPointerEnter (1, pointerSurface, 0, 0);
-            auto* inputSurface = keyboardSurface;
-            pointerWindow.onPointerMoved = [&] { inputSurface = handler.getPopupContext().inputSurface; };
-            handler.onPointerMotion (10, 0, 0);
-            expect (inputSurface == pointerSurface);
-            expect (handler.getPopupContext().inputSurface == keyboardSurface);
-        });
-
-        testCase ("A wheel callback selects the pointer surface while another window has keyboard focus", [&]
-        {
-            TestInputDelegate delegate;
-            TestInputListener keyboardWindow, pointerWindow;
-            WaylandInputHandler handler { delegate };
-            auto* keyboardSurface = fakeHandle<wl_surface> (1);
-            auto* pointerSurface = fakeHandle<wl_surface> (2);
-            handler.addListener (keyboardSurface, keyboardWindow);
-            handler.addListener (pointerSurface, pointerWindow);
-            handler.onKeyboardEnter (keyboardSurface, {});
-            handler.onPointerEnter (1, pointerSurface, 0, 0);
-            auto* inputSurface = keyboardSurface;
-            pointerWindow.onPointerWheel = [&] { inputSurface = handler.getPopupContext().inputSurface; };
-            handler.onPointerAxis (10, WaylandProtocol::wlPointerAxisVerticalScroll, 256);
-            handler.onPointerFrame();
-            expect (inputSurface == pointerSurface);
-            expect (handler.getPopupContext().inputSurface == keyboardSurface);
-        });
-
-        testCase ("A nested pointer callback restores the outer callback's input surface", [&]
+        testCase ("A nested press restores the outer press as the grab trigger", [&]
         {
             const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
             const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
             TestInputDelegate delegate;
-            TestInputListener outerWindow, nestedWindow;
+            TestInputListener listener;
             WaylandInputHandler handler { delegate };
-            auto* outerSurface = fakeHandle<wl_surface> (1);
-            auto* nestedSurface = fakeHandle<wl_surface> (2);
-            handler.addListener (outerSurface, outerWindow);
-            handler.addListener (nestedSurface, nestedWindow);
-            handler.onPointerEnter (1, outerSurface, 0, 0);
-            auto* nestedInput = outerSurface;
-            nestedWindow.onPointerMoved = [&] { nestedInput = handler.getPopupContext().inputSurface; };
-            outerWindow.onPointerButton = [&]
+            auto* surface = fakeHandle<wl_surface> (1);
+            handler.addListener (surface, listener);
+            handler.onPointerEnter (1, surface, 0, 0);
+            listener.onPointerButton = [&]
             {
-                handler.onPointerEnter (2, nestedSurface, 0, 0);
-                expect (handler.getPopupContext().inputSurface == outerSurface);
+                const auto claimTrigger = [&]
+                {
+                    const auto trigger = handler.getPopupContext().trigger;
+                    return trigger.has_value() ? trigger->grabSerial->claim() : std::nullopt;
+                };
+
+                if (listener.pointerButtonCalls != 1)
+                {
+                    expect (claimTrigger() == std::optional<uint32_t> { 43 });
+                    return;
+                }
+
+                handler.onPointerButton (43, 20, btnRight, WaylandProtocol::wlPointerButtonStatePressed);
+                expect (claimTrigger() == std::optional<uint32_t> { 42 });
             };
             handler.onPointerButton (42, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
-            expectEquals (outerWindow.pointerButtonCalls, 1);
-            expect (nestedInput == nestedSurface);
+            expectEquals (listener.pointerButtonCalls, 2);
         });
 
         testCase ("Losing pointer capability invalidates a retained popup grab serial", [&]

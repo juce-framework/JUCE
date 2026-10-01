@@ -103,13 +103,6 @@ std::optional<WaylandPopupGrab> getWaylandPopupGrab (int styleFlags)
            && (styleFlags & ComponentPeer::windowIgnoresKeyPresses) != 0 ? WaylandPopupGrab::yes : WaylandPopupGrab::no;
 }
 
-bool isWaylandHoverPopup (int styleFlags)
-{
-    // Tooltips ignore both kinds of input. Drag images ignore only mouse input and keep their source owner.
-    constexpr auto flags = ComponentPeer::windowIgnoresMouseClicks | ComponentPeer::windowIgnoresKeyPresses;
-    return (styleFlags & flags) == flags;
-}
-
 static WaylandPopupParentListener* findPopupListener (const WaylandPopupContext& context, wl_surface* surface)
 {
     if (surface != nullptr)
@@ -118,19 +111,6 @@ static WaylandPopupParentListener* findPopupListener (const WaylandPopupContext&
                 return entry.listener;
 
     return nullptr;
-}
-
-std::optional<WaylandPopupOwner> findWaylandPopupOwner (const WaylandPopupContext& context, int styleFlags)
-{
-    auto* inputSurface = isWaylandHoverPopup (styleFlags) && context.pointerSurface != nullptr ? context.pointerSurface
-                                                                                            : context.inputSurface;
-    auto* input = findPopupListener (context, inputSurface);
-    auto* toplevel = input != nullptr ? input->getToplevelSurface() : nullptr;
-
-    if (toplevel == nullptr)
-        return std::nullopt;
-
-    return WaylandPopupOwner { toplevel };
 }
 
 std::optional<WaylandPopupParent> findWaylandPopupParent (const WaylandPopupContext& context,
@@ -434,77 +414,6 @@ namespace
 }
 
 //==============================================================================
-class WaylandPopupOwnerTests final : public UnitTest
-{
-public:
-    WaylandPopupOwnerTests()
-        : UnitTest ("WaylandPopupOwner", UnitTestCategories::gui) {}
-
-    void runTest() override
-    {
-        testCase ("An unmapped input window supplies a toplevel owner", [&]
-        {
-            TestPopupParentListener window;
-            auto* surface = fakePopupHandle<wl_surface> (1);
-            window.toplevelSurface = surface;
-            WaylandPopupContext context;
-            context.surfaces = PopupSurfaces { { surface, &window } };
-            context.inputSurface = surface;
-            const auto owner = findWaylandPopupOwner (context, ComponentPeer::windowIsTemporary);
-            expect (owner.has_value() && owner->toplevelSurface == surface);
-        });
-
-        testCase ("A tooltip selects the hovered window and a drag image selects the source window", [&]
-        {
-            TestPopupParentListener sourceWindow, hoveredWindow;
-            auto* sourceSurface = fakePopupHandle<wl_surface> (1);
-            auto* hoveredSurface = fakePopupHandle<wl_surface> (2);
-            sourceWindow.toplevelSurface = sourceSurface;
-            hoveredWindow.toplevelSurface = hoveredSurface;
-            WaylandPopupContext context;
-            context.surfaces = PopupSurfaces { { sourceSurface, &sourceWindow }, { hoveredSurface, &hoveredWindow } };
-            context.inputSurface = sourceSurface;
-            context.pointerSurface = hoveredSurface;
-            constexpr auto dragFlags = ComponentPeer::windowIsTemporary | ComponentPeer::windowIgnoresMouseClicks;
-            constexpr auto tooltipFlags = dragFlags | ComponentPeer::windowIgnoresKeyPresses;
-            const auto tooltip = findWaylandPopupOwner (context, tooltipFlags);
-            const auto dragImage = findWaylandPopupOwner (context, dragFlags);
-            expect (tooltip.has_value() && tooltip->toplevelSurface == hoveredSurface);
-            expect (dragImage.has_value() && dragImage->toplevelSurface == sourceSurface);
-        });
-
-        testCase ("A popup opened from a temporary window uses that window's toplevel", [&]
-        {
-            TestPopupParentListener helper;
-            auto* helperSurface = fakePopupHandle<wl_surface> (1);
-            auto* toplevelSurface = fakePopupHandle<wl_surface> (2);
-            helper.toplevelSurface = toplevelSurface;
-            WaylandPopupContext context;
-            context.surfaces = PopupSurfaces { { helperSurface, &helper } };
-            context.inputSurface = helperSurface;
-            const auto owner = findWaylandPopupOwner (context, ComponentPeer::windowIsTemporary);
-            expect (owner.has_value() && owner->toplevelSurface == toplevelSurface);
-        });
-
-        testCase ("No input surface gives no popup owner even when a mapped popup exists", [&]
-        {
-            TestPopupParentListener popup;
-            auto* surface = fakePopupHandle<wl_surface> (1);
-            popup.toplevelSurface = fakePopupHandle<wl_surface> (2);
-            popup.candidate = WaylandPopupParentCandidate {
-                surface, fakePopupHandle<xdg_surface> (3), {},
-                WaylandPopupParentCandidate::MappedPopup { nullptr, 42 }
-            };
-            WaylandPopupContext context;
-            context.surfaces = PopupSurfaces { { surface, &popup } };
-            expect (! findWaylandPopupOwner (context, ComponentPeer::windowIsTemporary).has_value());
-        });
-    }
-};
-
-static WaylandPopupOwnerTests waylandPopupOwnerTests;
-
-//==============================================================================
 class WaylandPopupParentTests final : public UnitTest
 {
 public:
@@ -550,39 +459,6 @@ public:
             expect (parent->parentSurface == newerPopupSurface);
             expect (parent->parentXdgSurface == newerXdgSurface);
             expect (parent->componentToDismiss == &newerComponent);
-        });
-
-        testCase ("A popup opened from a subsurface uses the registered toplevel", [&]
-        {
-            TestPopupParentListener listener, ancestor;
-            auto* inputSurface = fakePopupHandle<wl_surface> (1);
-            auto* ancestorSurface = fakePopupHandle<wl_surface> (2);
-            auto* ancestorXdgSurface = fakePopupHandle<xdg_surface> (3);
-            listener.toplevelSurface = ancestorSurface;
-            listener.candidate = WaylandPopupParentCandidate {
-                ancestorSurface,
-                ancestorXdgSurface,
-                {},
-                std::nullopt
-            };
-
-            ancestor.toplevelSurface = ancestorSurface;
-            ancestor.candidate = listener.candidate;
-            WaylandPopupContext context;
-            context.surfaces = PopupSurfaces { { inputSurface, &listener }, { ancestorSurface, &ancestor } };
-            context.inputSurface = inputSurface;
-            const auto owner = findWaylandPopupOwner (context, ComponentPeer::windowIsTemporary);
-            expect (owner.has_value() && owner->toplevelSurface == ancestorSurface);
-            const auto parent = owner.has_value() ? findWaylandPopupParent (context, owner->toplevelSurface, WaylandPopupGrab::yes)
-                                                   : std::nullopt;
-
-            expect (parent.has_value());
-
-            if (! parent.has_value())
-                return;
-
-            expect (parent->parentSurface == ancestorSurface);
-            expect (parent->parentXdgSurface == ancestorXdgSurface);
         });
 
         testCase ("Destroying the component to dismiss does not remove a mapped popup from parent selection", [&]

@@ -135,20 +135,8 @@ struct WaylandPopupContext
 
     std::vector<Surface> surfaces;
 
-    // Prefer the current input event, then an available grab trigger. Without either, keyboard focus
-    // takes priority over pointer focus so popups belong to the focused window.
-    wl_surface* inputSurface = nullptr;
-
     // Keep the input event's surface with its serial so grab requests stay within that toplevel.
     std::optional<WaylandPopupTrigger> trigger;
-
-    // Hover popups use the pointer's surface so a reused tooltip follows the hovered window.
-    wl_surface* pointerSurface = nullptr;
-};
-
-struct WaylandPopupOwner
-{
-    wl_surface* toplevelSurface = nullptr;
 };
 
 // Protocol objects and grab serials are resolved again whenever the popup maps.
@@ -180,8 +168,6 @@ Rectangle<int> convertWaylandPopupConfigureToLogicalBounds (
     Rectangle<int> parentRelativeSurfaceBounds,
     const WaylandPopupParentCoordinates& parentCoordinates);
 std::optional<WaylandPopupGrab> getWaylandPopupGrab (int styleFlags);
-bool isWaylandHoverPopup (int styleFlags);
-std::optional<WaylandPopupOwner> findWaylandPopupOwner (const WaylandPopupContext&, int styleFlags);
 std::optional<WaylandPopupParent> findWaylandPopupParent (const WaylandPopupContext&,
                                                           wl_surface* toplevelSurface, WaylandPopupGrab);
 

@@ -66,6 +66,11 @@ void LinuxInputState::keyboardLeft (LinuxInputBackend backend)
         keyboardBackend.reset();
 }
 
+void LinuxInputState::inputReceived (Component& window)
+{
+    lastInputWindow = &window;
+}
+
 bool LinuxInputState::mayUpdatePointerState (LinuxInputBackend backend) const noexcept
 {
     return pointerBackend.value_or (backend) == backend;
@@ -91,6 +96,28 @@ ModifierKeys getLinuxRealtimeModifiers (LinuxInputBackend fallback)
         return XWindowSystem::getInstance()->getNativeRealtimeModifiers();
 
     return ModifierKeys::getCurrentModifiers();
+}
+
+//==============================================================================
+template <typename IsShowing>
+static Component* findDefaultOwner (const Component& window, std::array<Component*, 2> candidates, IsShowing&& isShowing)
+{
+    for (auto* c : candidates)
+        if (c != nullptr && isShowing (*c) && c != &window && ! window.isParentOf (c))
+            return c;
+
+    return nullptr;
+}
+
+Component* findDefaultOwner (const Component& window, DefaultOwner preferred)
+{
+    auto* lastInputWindow = LinuxInputState::get().getLastInputWindow();
+    auto* focusedComponent = Component::getCurrentlyFocusedComponent();
+
+    return findDefaultOwner (window,
+                             preferred == DefaultOwner::lastInputWindow ? std::array { lastInputWindow, focusedComponent }
+                                                                        : std::array { focusedComponent, lastInputWindow },
+                             [] (const Component& c) { return c.isShowing(); });
 }
 
 //==============================================================================
@@ -267,6 +294,47 @@ public:
             state.pointerEntered (LinuxInputBackend::x11);
             state.pointerLeft (LinuxInputBackend::x11);
             expect (state.mayUpdatePointerState (LinuxInputBackend::wayland));
+        });
+
+        testState ("The last window to receive input is remembered until it is deleted", [&] (LinuxInputState& state)
+        {
+            Component first;
+            auto second = std::make_unique<Component>();
+
+            expect (state.getLastInputWindow() == nullptr);
+
+            state.inputReceived (first);
+            state.inputReceived (*second);
+            expect (state.getLastInputWindow() == second.get());
+
+            second.reset();
+            expect (state.getLastInputWindow() == nullptr);
+
+            state.inputReceived (first);
+            expect (state.getLastInputWindow() == &first);
+        });
+
+        testCase ("The default owner of a window is the preferred candidate, then the other one", [&]
+        {
+            Component window, preferred, other;
+            const auto allShowing = [] (const Component&) { return true; };
+
+            expect (findDefaultOwner (window, { &preferred, &other }, allShowing) == &preferred);
+            expect (findDefaultOwner (window, { nullptr, &other }, allShowing) == &other);
+            expect (findDefaultOwner (window, { nullptr, nullptr }, allShowing) == nullptr);
+        });
+
+        testCase ("A window is not owned by itself, by its children or by a component that is not showing", [&]
+        {
+            Component window, child, other, hidden;
+            window.addChildComponent (child);
+            const auto allButHidden = [&] (const Component& c) { return &c != &hidden; };
+
+            expect (findDefaultOwner (window, { &window, &other }, allButHidden) == &other);
+            expect (findDefaultOwner (window, { &child, &other }, allButHidden) == &other);
+            expect (findDefaultOwner (window, { &hidden, &other }, allButHidden) == &other);
+            expect (findDefaultOwner (window, { &child, &window }, allButHidden) == nullptr);
+            expect (findDefaultOwner (window, { &hidden, &hidden }, allButHidden) == nullptr);
         });
     }
 };

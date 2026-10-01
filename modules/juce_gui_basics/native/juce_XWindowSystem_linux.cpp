@@ -4111,6 +4111,24 @@ static int64 getEventTime (::Time t)
 
 void XWindowSystem::handleWindowMessage (X11ComponentPeer* peer, XEvent& event) const
 {
+    const auto isInputEvent = std::invoke ([type = event.xany.type]
+    {
+        switch (type)
+        {
+            case KeyPressEventType:
+            case KeyRelease:
+            case ButtonPress:
+            case ButtonRelease:
+            case MotionNotify:
+                return true;
+        }
+
+        return false;
+    });
+
+    if (isInputEvent)
+        LinuxInputState::get().inputReceived (peer->getComponent());
+
     switch (event.xany.type)
     {
         case KeyPressEventType:     handleKeyPressEvent        (peer, event.xkey);                     break;
@@ -4922,7 +4940,10 @@ void XWindowSystem::windowMessageReceive (XEvent& event)
                         case XI_TouchUpdate:
                             if (auto* deviceEvent = (XIDeviceEvent*) event.xcookie.data;
                                 auto* peer = dynamic_cast<X11ComponentPeer*> (getPeerFor (deviceEvent->event)))
+                            {
+                                LinuxInputState::get().inputReceived (peer->getComponent());
                                 instance->handleXIDeviceEvent (peer, event.xcookie.evtype, *deviceEvent);
+                            }
 
                             break;
 

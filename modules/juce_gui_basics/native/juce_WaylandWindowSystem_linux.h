@@ -193,7 +193,6 @@ public:
     bool externalDragFileInit (wl_surface*, const StringArray&, bool canMoveFiles, std::function<void()> callback);
     bool externalDragTextInit (wl_surface*, const String&, std::function<void()> callback);
 
-    std::optional<WaylandPopupOwner> findPopupOwner (int styleFlags);
     std::optional<WaylandPopupParent> findPopupParent (wl_surface* toplevelSurface, WaylandPopupGrab);
     void dismissPopupDescendants (xdg_surface* ancestorXdgSurface);
 

@@ -42,7 +42,8 @@ enum class LinuxInputBackend
 };
 
 //==============================================================================
-/*  Records which windowing backend last received the pointer and the keyboard.
+/*  Records which windowing backend last received the pointer and the keyboard, and which window
+    last received an event from either.
 
     X11 and Wayland windows can coexist in one process, but each backend has its own coordinate
     space and its own view of the mouse buttons and modifier keys. Process-wide queries such as
@@ -73,9 +74,15 @@ public:
     void pointerLeft  (LinuxInputBackend);
     void keyboardLeft (LinuxInputBackend);
 
+    // Each backend has to report the window that a pointer, touch or key event was delivered to
+    void inputReceived (Component& window);
+
     // The backend whose window most recently gained the device
     std::optional<LinuxInputBackend> getPointerBackend()  const noexcept  { return pointerBackend; }
     std::optional<LinuxInputBackend> getKeyboardBackend() const noexcept  { return keyboardBackend; }
+
+    // The window that most recently received an event, or nullptr if it has been deleted
+    Component* getLastInputWindow() const noexcept                        { return lastInputWindow.get(); }
 
     // Whether a backend may change the mouse button or modifier key flags of the shared
     // ModifierKeys::currentModifiers. Any backend may while no window has gained the device.
@@ -84,10 +91,19 @@ public:
 
 private:
     std::optional<LinuxInputBackend> pointerBackend, keyboardBackend;
+    WeakReference<Component> lastInputWindow;
 
     JUCE_LEAK_DETECTOR (LinuxInputState)
 };
 
 ModifierKeys getLinuxRealtimeModifiers (LinuxInputBackend fallback);
+
+enum class DefaultOwner { lastInputWindow, focusedComponent };
+
+/*  Returns the owner to use for a window that has no associated component: the window that last
+    received input or the focused component. The preferred one is tried first, and either has to be
+    showing and outside the given window. Returns nullptr if neither is.
+*/
+Component* findDefaultOwner (const Component& window, DefaultOwner preferred);
 
 } // namespace juce
