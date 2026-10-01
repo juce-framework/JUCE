@@ -355,6 +355,11 @@ public:
         WaylandWindowSystem::getInstance()->flush();
     }
 
+    static WaylandComponentPeer* findPeer (wl_surface* surfaceToFind)
+    {
+        return static_cast<WaylandComponentPeer*> (WaylandWindowSystem::getInstance()->findInputListener (surfaceToFind));
+    }
+
     void* getNativeHandle() const override
     {
         return surface.get();
@@ -1549,11 +1554,6 @@ private:
         return nextCommitSequence();
     }
 
-    static WaylandComponentPeer* findPeer (wl_surface* surfaceToFind)
-    {
-        return static_cast<WaylandComponentPeer*> (WaylandWindowSystem::getInstance()->findInputListener (surfaceToFind));
-    }
-
     bool resolvePopupOwner (PopupRole& popupRole)
     {
         if (auto* toplevel = findOwnerToplevel (DefaultOwner::lastInputWindow))
@@ -2424,8 +2424,6 @@ private:
     static const wp_fractional_scale_v1_listener fractionalScaleListener;
     static const xdg_activation_token_v1_listener activationTokenListener;
 
-    friend ComponentPeer* createWaylandComponentPeer (Component&, int, Component*, void*);
-
     std::unique_ptr<CallbackState> callbackState;
 
     std::unique_ptr<wl_surface, FunctionPointerDestructor<WaylandProtocol::wlSurfaceDestroy>> surface;
@@ -2532,25 +2530,6 @@ const wl_callback_listener WaylandComponentPeer::OpenGLSurface::frameListener
 std::unique_ptr<WaylandOpenGLSurface> WaylandComponentPeer::createOpenGLSurface (Component& target)
 {
     return OpenGLSurface::create (*this, target);
-}
-
-ComponentPeer* createWaylandComponentPeer (Component& component,
-                                           int styleFlags,
-                                           Component* associated,
-                                           void* nativeWindowToAttachTo)
-{
-    auto* explicitParentSurface = static_cast<wl_surface*> (nativeWindowToAttachTo);
-    auto* parentListener = WaylandWindowSystem::getInstance()->findInputListener (explicitParentSurface);
-    auto* explicitParent = parentListener != nullptr ? static_cast<WaylandComponentPeer*> (parentListener)
-                                                     : nullptr;
-
-    if (explicitParentSurface != nullptr && explicitParent == nullptr)
-        return nullptr;
-
-    return new WaylandComponentPeer (component,
-                                     styleFlags,
-                                     associated,
-                                     explicitParent);
 }
 
 bool isWaylandComponentPeer (const ComponentPeer* peer)

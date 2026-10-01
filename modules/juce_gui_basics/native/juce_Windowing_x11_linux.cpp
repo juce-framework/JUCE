@@ -897,11 +897,6 @@ private:
 
 bool X11ComponentPeer::isActiveApplication = false;
 
-static ComponentPeer* createX11ComponentPeer (Component& component, int styleFlags, Component* associated, void* nativeWindowToAttachTo)
-{
-    return new X11ComponentPeer (component, styleFlags, associated, (::Window) nativeWindowToAttachTo);
-}
-
 static bool isX11ApplicationActive()
 {
     return X11ComponentPeer::isActiveApplication;

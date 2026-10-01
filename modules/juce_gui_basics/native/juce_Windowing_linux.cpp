@@ -60,29 +60,51 @@ static LinuxInputBackend getKeyboardBackend()
 }
 
 //==============================================================================
+static WaylandComponentPeer* findWaylandParent (const DesktopWindowOptions& options)
+{
+    // A native parent given as a void* arrives as an X11 window handle, so it may be the wl_surface
+    // of another JUCE window.
+    return WaylandComponentPeer::findPeer (reinterpret_cast<wl_surface*> ((pointer_sized_uint) options.getParentX11Window()));
+}
+
+// A Wayland popup can only be placed relative to a Wayland window, and a Wayland window cannot be
+// kept above an X11 one, so a window whose owner is an X11 window has to be an X11 window too.
+static bool hasX11Owner (const Component& window, const DesktopWindowOptions& options)
+{
+    const auto getPeerOf = [] (Component* c) { return c != nullptr ? c->getPeer() : nullptr; };
+
+    if (auto* associatedPeer = getPeerOf (options.getAssociatedComponent()))
+        return ! isWaylandComponentPeer (associatedPeer);
+
+    // Only a temporary window has to be placed relative to its owner, so no other window is given
+    // a default owner.
+    if ((options.getStyleFlags() & ComponentPeer::windowIsTemporary) == 0)
+        return false;
+
+    auto* ownerPeer = getPeerOf (findDefaultOwner (window, DefaultOwner::lastInputWindow));
+    return ownerPeer != nullptr && ! isWaylandComponentPeer (ownerPeer);
+}
+
+// A window with a Wayland parent has to be a Wayland window, whatever its owner is
+static bool needsX11Peer (bool canUseWayland, bool hasWaylandParent, bool hasX11ParentOrOwner)
+{
+    return ! canUseWayland || (! hasWaylandParent && hasX11ParentOrOwner);
+}
+
 ComponentPeer* Component::createNewPeer (const DesktopWindowOptions& options)
 {
     const auto styleFlags = options.getStyleFlags();
     auto* associated = options.getAssociatedComponent();
+    const auto x11Parent = (::Window) options.getParentX11Window();
 
-    // The legacy addToDesktop() overload stores its native parent as an X11 window, but on a
-    // Wayland backend the same value may be the wl_surface of another peer.
-    auto* nativeWindowToAttachTo = (void*) (pointer_sized_uint) options.getParentX11Window();
+    const auto canUseWayland = isUsingWaylandBackend() && (styleFlags & ComponentPeer::windowRequiresX11) == 0;
+    auto* waylandParent = canUseWayland ? findWaylandParent (options) : nullptr;
+    const auto hasX11ParentOrOwner = x11Parent != 0 || (canUseWayland && hasX11Owner (*this, options));
 
-    if (isUsingWaylandBackend() && (styleFlags & ComponentPeer::windowRequiresX11) == 0)
-    {
-        if (nativeWindowToAttachTo == nullptr)
-            return createWaylandComponentPeer (*this, styleFlags, associated, nullptr);
+    if (needsX11Peer (canUseWayland, waylandParent != nullptr, hasX11ParentOrOwner))
+        return new X11ComponentPeer (*this, styleFlags, associated, x11Parent);
 
-        if ((styleFlags & ComponentPeer::windowIsTemporary) != 0)
-            if (auto* peer = createWaylandComponentPeer (*this, styleFlags, associated, nativeWindowToAttachTo))
-                return peer;
-
-        // An X11 parent needs ComponentPeer::windowRequiresX11 in the style flags.
-        jassertfalse;
-    }
-
-    return createX11ComponentPeer (*this, styleFlags, associated, nativeWindowToAttachTo);
+    return new WaylandComponentPeer (*this, styleFlags, associated, waylandParent);
 }
 
 //==============================================================================
@@ -437,5 +459,41 @@ Image detail::WindowingHelpers::createIconForFile (const File&)
 {
     return {};
 }
+
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+class LinuxPeerBackendTests final : public UnitTest
+{
+public:
+    LinuxPeerBackendTests()
+        : UnitTest ("LinuxPeerBackend", UnitTestCategories::gui) {}
+
+    void runTest() override
+    {
+        testCase ("Every window is an X11 window when Wayland can't be used", [&]
+        {
+            for (const auto hasWaylandParent : { false, true })
+                for (const auto hasX11ParentOrOwner : { false, true })
+                    expect (needsX11Peer (false, hasWaylandParent, hasX11ParentOrOwner));
+        });
+
+        testCase ("A window with a Wayland parent is a Wayland window, even when its owner is an X11 window", [&]
+        {
+            expect (! needsX11Peer (true, true, false));
+            expect (! needsX11Peer (true, true, true));
+        });
+
+        testCase ("A window without a Wayland parent follows its X11 parent or owner", [&]
+        {
+            expect (needsX11Peer (true, false, true));
+            expect (! needsX11Peer (true, false, false));
+        });
+    }
+};
+
+static LinuxPeerBackendTests linuxPeerBackendTests;
+
+#endif
 
 } // namespace juce
