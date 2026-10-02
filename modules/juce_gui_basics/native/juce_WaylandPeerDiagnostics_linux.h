@@ -101,6 +101,9 @@ struct WaylandPeerDiagnostics
     int openGLCropWidth = 0;
     int openGLCropHeight = 0;
 
+    int subsurfaceVisibleWidth = 0;
+    int subsurfaceVisibleHeight = 0;
+
     bool usesPopupRole = false;
     bool usesSubsurfaceRole = false;
     bool popupHasGrab = false;

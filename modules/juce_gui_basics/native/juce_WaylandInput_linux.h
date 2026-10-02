@@ -500,7 +500,7 @@ private:
     std::optional<PointerFocus> pointerFocus;
     std::optional<NativeKeyboardFocus> nativeKeyboardFocus;
 
-    // A temporary window's peer may have focus while its toplevel or a menu has native focus.
+    // An embedded window's peer may have focus while its toplevel or a menu has native focus.
     WaylandInputHandlerListener* peerFocusListener = nullptr;
 
     // Wait for queued keyboard enter events before treating a keyboard leave as a loss of peer focus.

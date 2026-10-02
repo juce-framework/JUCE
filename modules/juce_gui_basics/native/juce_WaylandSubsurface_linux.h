@@ -35,10 +35,33 @@
 namespace juce
 {
 
-Point<int> getWaylandSubsurfacePosition (Rectangle<int> childLogicalBounds,
-                                         Rectangle<int> parentLogicalBounds,
-                                         Point<int> parentSurfaceSize);
+// The area a subsurface would cover if all of it were shown, and the part of that area which is
+// shown, both in the surface coordinates of its parent.
+struct WaylandSubsurfaceBounds
+{
+    Rectangle<int> surfaceBounds;
+    Rectangle<int> visibleSurfaceBounds;
 
+    bool isClipped() const noexcept { return visibleSurfaceBounds != surfaceBounds; }
+
+    auto tie() const { return std::tie (surfaceBounds, visibleSurfaceBounds); }
+    bool operator== (const WaylandSubsurfaceBounds& other) const { return tie() == other.tie(); }
+    bool operator!= (const WaylandSubsurfaceBounds& other) const { return tie() != other.tie(); }
+};
+
+enum class WaylandSubsurfaceClip { no, yes };
+
+// The logical position is relative to the parent's logical origin. The parent bounds describe
+// the visible part of the parent, which is the whole of it unless the parent is a clipped
+// subsurface.
+WaylandSubsurfaceBounds getWaylandSubsurfaceBounds (Point<int> logicalPosition,
+                                                    int surfaceWidth,
+                                                    int surfaceHeight,
+                                                    Rectangle<int> parentVisibleLogicalBounds,
+                                                    Rectangle<int> parentVisibleSurfaceBounds,
+                                                    WaylandSubsurfaceClip clip);
+
+//==============================================================================
 class WaylandSubsurface final
 {
 public:

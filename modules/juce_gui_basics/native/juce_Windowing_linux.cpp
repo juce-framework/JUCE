@@ -62,6 +62,16 @@ static LinuxInputBackend getKeyboardBackend()
 //==============================================================================
 static WaylandComponentPeer* findWaylandParent (const DesktopWindowOptions& options)
 {
+    if (auto* surface = options.getParentWaylandSurface())
+    {
+        auto* parent = WaylandComponentPeer::findPeer (static_cast<wl_surface*> (surface));
+
+        // The parent surface has to belong to another JUCE window in this process. Pass the native
+        // handle of that window's peer.
+        jassert (parent != nullptr);
+        return parent;
+    }
+
     // A native parent given as a void* arrives as an X11 window handle, so it may be the wl_surface
     // of another JUCE window.
     return WaylandComponentPeer::findPeer (reinterpret_cast<wl_surface*> ((pointer_sized_uint) options.getParentX11Window()));

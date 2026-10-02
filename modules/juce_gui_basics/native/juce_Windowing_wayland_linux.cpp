@@ -194,24 +194,24 @@ enum class WaylandSurfaceRoleKind
 
 static WaylandSurfaceRoleKind getWaylandSurfaceRoleKind (int styleFlags, bool hasExplicitParent)
 {
-    if (hasExplicitParent && (styleFlags & ComponentPeer::windowIsTemporary) != 0)
+    if (hasExplicitParent)
         return WaylandSurfaceRoleKind::subsurface;
 
     return getWaylandPopupGrab (styleFlags).has_value() ? WaylandSurfaceRoleKind::popup
                                                         : WaylandSurfaceRoleKind::toplevel;
 }
 
-static Rectangle<int> getOpenGLVisibleBufferBounds (Rectangle<int> componentLogicalBounds,
-                                                    Rectangle<int> topLevelLogicalBounds,
-                                                    Rectangle<int> bufferBounds)
+static Rectangle<int> getWaylandVisibleBufferBounds (Rectangle<int> childBounds,
+                                                     Rectangle<int> parentBounds,
+                                                     Rectangle<int> bufferBounds)
 {
-    const auto visibleBounds = componentLogicalBounds.getIntersection (topLevelLogicalBounds);
+    const auto visibleBounds = childBounds.getIntersection (parentBounds);
 
     if (visibleBounds.isEmpty())
         return {};
 
-    return WaylandSurfaceScale::mapLogicalRectToBuffer (visibleBounds - componentLogicalBounds.getPosition(),
-                                                        componentLogicalBounds.withZeroOrigin(),
+    return WaylandSurfaceScale::mapLogicalRectToBuffer (visibleBounds - childBounds.getPosition(),
+                                                        childBounds.withZeroOrigin(),
                                                         bufferBounds);
 }
 
@@ -286,6 +286,7 @@ public:
             case WaylandSurfaceRoleKind::subsurface:
                 jassert (explicitParent != nullptr);
                 surfaceRole.emplace<SubsurfaceRole> (*explicitParent);
+                explicitParent->subsurfaceChildren.add (this);
                 diagnostics.usesSubsurfaceRole = true;
                 break;
         }
@@ -320,6 +321,11 @@ public:
         // Each OpenGL child surface keeps a reference to this peer. The OpenGL attachment must
         // detach first. If this fires, an OpenGLContext outlived the window it was attached to.
         jassert (openGLSurfaces.empty());
+
+        subsurfaceChildren.call ([] (auto& child) { child.subsurfaceParentDestroyed(); });
+
+        if (auto* parent = getSubsurfaceParent())
+            parent->subsurfaceChildren.remove (this);
 
         // Listener data stays reachable until each proxy is destroyed. Clear the weak
         // peer first so queued callbacks no-op before callbackState is freed.
@@ -441,22 +447,10 @@ public:
         logicalBounds = corrected;
         refreshTextInputState();
         updateToplevelSizeConstraints();
+        surfaceBoundsChanged();
 
-        if (auto* subsurfaceRole = getSubsurfaceRole())
+        if (getSubsurfaceRole() != nullptr)
         {
-            if (subsurfaceRole->subsurface != nullptr)
-            {
-                if (auto* parent = subsurfaceRole->parent.get())
-                {
-                    if (const auto positionCommit = parent->updateSubsurfacePosition (*subsurfaceRole->subsurface, logicalBounds))
-                        recordPositionForCommit (*positionCommit);
-                }
-                else
-                {
-                    configured = false;
-                }
-            }
-
             if (configured)
             {
                 handleMovedOrResized();
@@ -523,14 +517,19 @@ public:
 
     Point<float> localToGlobal (Point<float> point) override
     {
+        const auto relativeToParent = point + logicalBounds.getPosition().toFloat();
+
+        if (auto* parent = getSubsurfaceParent())
+            return parent->localToGlobal (relativeToParent);
+
         // Wayland has no global window coordinates, so use the requested logical bounds.
-        return point + logicalBounds.getPosition().toFloat();
+        return relativeToParent;
     }
 
     Point<float> globalToLocal (Point<float> point) override
     {
         // Use the inverse of the requested-bounds coordinate approximation above.
-        return point - logicalBounds.getPosition().toFloat();
+        return point - localToGlobal (Point<float>{});
     }
 
     StringArray getAvailableRenderingEngines() override
@@ -591,8 +590,9 @@ public:
 
     bool contains (Point<int> localPos, bool) const override
     {
-        // Each peer handles input for its own surface, so local-bounds hit-testing is sufficient.
-        return logicalBounds.withZeroOrigin().contains (localPos);
+        // Each peer handles input for its own surface, so hit-testing the part of it that is
+        // shown is sufficient.
+        return getVisibleLogicalBounds().contains (localPos);
     }
 
     void toFront (bool makeActive) override
@@ -753,6 +753,7 @@ private:
     };
 
     enum class CommitChanges { no, yes };
+    enum class SubsurfaceCommit { immediately, withNextFrame };
 
     struct ToplevelRole
     {
@@ -781,8 +782,18 @@ private:
     {
         explicit SubsurfaceRole (WaylandComponentPeer& parentIn) : parent (&parentIn) {}
 
-        WeakReference<WaylandComponentPeer> parent;
-        std::unique_ptr<WaylandSubsurface> subsurface;
+        struct Attachment
+        {
+            std::unique_ptr<WaylandSubsurface> subsurface;
+            WaylandSubsurfaceBounds bounds;
+            bool waitingForParentCommit = false;
+        };
+
+        // Null once the parent has been destroyed.
+        WaylandComponentPeer* parent = nullptr;
+
+        // The surface is attached to its parent while the window is shown.
+        std::optional<Attachment> attachment;
     };
 
     using CallbackHandle = std::unique_ptr<wl_callback, FunctionPointerDestructor<WaylandProtocol::wlCallbackDestroy>>;
@@ -901,9 +912,9 @@ private:
 
         void applyViewport (Point<int> bufferSize) override
         {
-            const auto source = getOpenGLVisibleBufferBounds (crop.componentLogicalBounds,
-                                                              crop.topLevelLogicalBounds,
-                                                              { bufferSize.x, bufferSize.y });
+            const auto source = getWaylandVisibleBufferBounds (crop.componentLogicalBounds,
+                                                               crop.peerVisibleLogicalBounds,
+                                                               { bufferSize.x, bufferSize.y });
 
             // An empty viewport source is a protocol error
             jassert (! source.isEmpty());
@@ -962,10 +973,10 @@ private:
         struct Crop
         {
             Rectangle<int> componentLogicalBounds;
-            Rectangle<int> topLevelLogicalBounds;
+            Rectangle<int> peerVisibleLogicalBounds;
             Rectangle<int> visibleSurfaceBounds;
 
-            auto tie() const { return std::tie (componentLogicalBounds, topLevelLogicalBounds, visibleSurfaceBounds); }
+            auto tie() const { return std::tie (componentLogicalBounds, peerVisibleLogicalBounds, visibleSurfaceBounds); }
             bool operator== (const Crop& other) const { return tie() == other.tie(); }
             bool operator!= (const Crop& other) const { return tie() != other.tie(); }
         };
@@ -994,18 +1005,17 @@ private:
                 return {};
 
             const auto componentLogicalBounds = peer.getAreaCoveredBy (component);
-            const auto topLevelLogicalBounds = peer.logicalBounds.withZeroOrigin();
-            const auto visibleLogicalBounds = componentLogicalBounds.getIntersection (topLevelLogicalBounds);
+            const auto peerVisibleLogicalBounds = peer.getVisibleLogicalBounds();
+            const auto visibleLogicalBounds = componentLogicalBounds.getIntersection (peerVisibleLogicalBounds);
 
             if (visibleLogicalBounds.isEmpty())
-                return { componentLogicalBounds, topLevelLogicalBounds, {} };
+                return { componentLogicalBounds, peerVisibleLogicalBounds, {} };
 
-            const auto surfaceSize = peer.getSurfaceContentSize();
             return { componentLogicalBounds,
-                     topLevelLogicalBounds,
+                     peerVisibleLogicalBounds,
                      WaylandSurfaceScale::mapLogicalRectToSurface (visibleLogicalBounds,
-                                                                   topLevelLogicalBounds,
-                                                                   { surfaceSize.x, surfaceSize.y }) };
+                                                                   peerVisibleLogicalBounds,
+                                                                   peer.getVisibleSurfaceBounds()) };
         }
 
         Point<int> getBufferSize() const
@@ -1109,6 +1119,10 @@ private:
         if (! configured || ! visible || surface == nullptr || frameCallback != nullptr)
             return std::nullopt;
 
+        // A subsurface that is entirely outside its parent is unmapped until part of it is inside.
+        if (const auto* subsurfaceBounds = getSubsurfaceBounds(); subsurfaceBounds != nullptr && subsurfaceBounds->visibleSurfaceBounds.isEmpty())
+            return std::nullopt;
+
         const auto bounds = logicalBounds.withZeroOrigin();
         return WaylandRepaintManager::FrameState { bounds,
                                                    surfaceScale.getBufferGeometry (bounds, getBufferMappingMethod()) };
@@ -1169,15 +1183,7 @@ private:
                       const RectangleList<int>& damageRegions) override
     {
         WaylandProtocol::wlSurfaceSetBufferScale (surface.get(), geometry.bufferScale);
-
-        if (geometry.viewportDestination.has_value())
-        {
-            // A viewport destination is only produced when scaleObjects exists.
-            WaylandProtocol::wpViewportSetDestination (scaleObjects->getViewport(),
-                                                       geometry.viewportDestination->getWidth(),
-                                                       geometry.viewportDestination->getHeight());
-        }
-
+        applyViewport (geometry);
         updateOpaqueRegionIfChanged();
 
         WaylandProtocol::wlSurfaceAttach (surface.get(), buffer.handle.get(), 0, 0);
@@ -1185,10 +1191,10 @@ private:
         for (const auto& region : damageRegions)
             WaylandProtocol::wlSurfaceDamageBuffer (surface.get(), region.getX(), region.getY(), region.getWidth(), region.getHeight());
 
-        const auto wasMapped = hasCommittedBuffer;
+        const auto wasMapped = attachedGeometry.has_value();
         requestFrameCallback();
         commitSurface();
-        hasCommittedBuffer = true;
+        attachedGeometry = geometry;
 
         for (auto* openGLSurface : openGLSurfaces)
             openGLSurface->handleParentCommit();
@@ -1198,6 +1204,45 @@ private:
             WaylandWindowSystem::getInstance()->toplevelMapped (*this);
 
         WaylandWindowSystem::getInstance()->flush();
+    }
+
+    void applyViewport (const WaylandSurfaceScale::BufferGeometry& geometry)
+    {
+        if (! geometry.viewportDestination.has_value())
+            return;
+
+        // A viewport destination is only produced when scaleObjects exists.
+        auto* viewport = scaleObjects->getViewport();
+        const auto* bounds = getSubsurfaceBounds();
+
+        if (bounds == nullptr || ! bounds->isClipped())
+        {
+            // A source of -1 shows the whole buffer again.
+            if (std::exchange (viewportHasSource, false))
+                WaylandProtocol::wpViewportSetSource (viewport, -1, -1, -1, -1);
+
+            WaylandProtocol::wpViewportSetDestination (viewport,
+                                                       geometry.viewportDestination->getWidth(),
+                                                       geometry.viewportDestination->getHeight());
+            return;
+        }
+
+        const auto source = getWaylandVisibleBufferBounds (bounds->surfaceBounds, bounds->visibleSurfaceBounds, geometry.bufferBounds);
+
+        // An empty viewport source is a protocol error. If this fires, a frame is being
+        // submitted for a subsurface that is entirely outside its parent, which should have
+        // been unmapped instead.
+        jassert (! source.isEmpty());
+
+        if (source.isEmpty())
+            return;
+
+        WaylandProtocol::wpViewportSetSource (viewport, source.getX(), source.getY(),
+                                              source.getWidth(), source.getHeight());
+        WaylandProtocol::wpViewportSetDestination (viewport,
+                                                   bounds->visibleSurfaceBounds.getWidth(),
+                                                   bounds->visibleSurfaceBounds.getHeight());
+        viewportHasSource = true;
     }
 
     void setWindowAlpha (float newAlpha)
@@ -1348,13 +1393,13 @@ private:
 
     void showSubsurface (SubsurfaceRole& subsurfaceRole)
     {
-        if (subsurfaceRole.subsurface == nullptr && ! createSubsurface (subsurfaceRole))
+        if (! subsurfaceRole.attachment.has_value() && ! createSubsurface (subsurfaceRole))
             return;
 
         repaint (logicalBounds.withZeroOrigin());
     }
 
-    void submitUnmapCommit()
+    void unmapSurface()
     {
         // The compositor may not deliver the release for a button held on an unmapped surface.
         WaylandWindowSystem::getInstance()->surfaceUnmapped (surface.get());
@@ -1366,8 +1411,13 @@ private:
         WaylandWindowSystem::getInstance()->flush();
         ++diagnostics.unmapCommits;
 
+        attachedGeometry.reset();
+    }
+
+    void submitUnmapCommit()
+    {
+        unmapSurface();
         configured = false;
-        hasCommittedBuffer = false;
     }
 
     void hideToplevel (ToplevelRole& toplevelRole)
@@ -1407,11 +1457,15 @@ private:
 
     void hideSubsurface (SubsurfaceRole& subsurfaceRole)
     {
-        if (subsurfaceRole.subsurface == nullptr)
+        if (! subsurfaceRole.attachment.has_value())
             return;
 
-        subsurfaceRole.subsurface.reset();
+        subsurfaceRole.attachment.reset();
+        positionHistory = {};
         submitUnmapCommit();
+
+        // The surfaces on this one are unmapped with it, without a commit of their own.
+        updateSurfacesOnThisSurface();
     }
 
     bool isDialogToplevel() const
@@ -1530,39 +1584,215 @@ private:
 
     bool createSubsurface (SubsurfaceRole& subsurfaceRole)
     {
-        auto* parent = subsurfaceRole.parent.get();
+        auto* parent = subsurfaceRole.parent;
 
         if (parent == nullptr || parent->surface == nullptr)
             return false;
 
-        subsurfaceRole.subsurface = WaylandSubsurface::create (*surface, *parent->surface);
+        auto subsurface = WaylandSubsurface::create (*surface, *parent->surface);
 
-        if (subsurfaceRole.subsurface == nullptr)
+        if (subsurface == nullptr)
             return false;
 
+        subsurfaceRole.attachment = SubsurfaceRole::Attachment { std::move (subsurface), {}, false };
         configured = true;
-
-        if (const auto positionCommit = parent->updateSubsurfacePosition (*subsurfaceRole.subsurface, logicalBounds))
-            recordPositionForCommit (*positionCommit);
-
+        surfaceBoundsChanged();
         return true;
     }
 
-    // Returns the parent commit that will apply the position.
-    std::optional<uint64> updateSubsurfacePosition (WaylandSubsurface& child, Rectangle<int> childLogicalBounds)
+    const WaylandSubsurfaceBounds* getSubsurfaceBounds() const
+    {
+        const auto* subsurfaceRole = getSubsurfaceRole();
+        return subsurfaceRole != nullptr && subsurfaceRole->attachment.has_value() ? &subsurfaceRole->attachment->bounds
+                                                                                   : nullptr;
+    }
+
+    WaylandComponentPeer* getSubsurfaceParent() const
+    {
+        const auto* subsurfaceRole = getSubsurfaceRole();
+        return subsurfaceRole != nullptr ? subsurfaceRole->parent : nullptr;
+    }
+
+    // Wayland doesn't clip a subsurface to its parent, as other platforms clip a child window, so
+    // the viewport selects the part of this surface that is inside the parent. Unmapping the
+    // surface when no part of it is inside ends a mouse drag that took it there.
+    void updateSubsurfaceBounds (SubsurfaceRole& subsurfaceRole, SubsurfaceCommit commit)
+    {
+        if (! subsurfaceRole.attachment.has_value() || subsurfaceRole.parent == nullptr)
+            return;
+
+        auto& attachment = *subsurfaceRole.attachment;
+        auto& parent = *subsurfaceRole.parent;
+        const auto surfaceSize = getSurfaceContentSize();
+
+        // A surface is cropped through its viewport, so it is shown whole without one.
+        const auto clip = scaleObjects.has_value() ? WaylandSubsurfaceClip::yes : WaylandSubsurfaceClip::no;
+        const auto previous = std::exchange (attachment.bounds,
+                                             getWaylandSubsurfaceBounds (logicalBounds.getPosition(), surfaceSize.x, surfaceSize.y,
+                                                                         parent.getVisibleLogicalBounds(), parent.getVisibleSurfaceBounds(), clip));
+        const auto& bounds = attachment.bounds;
+        const auto wasVisible = ! previous.visibleSurfaceBounds.isEmpty();
+        const auto isVisible = ! bounds.visibleSurfaceBounds.isEmpty();
+
+        diagnostics.subsurfaceVisibleWidth = bounds.visibleSurfaceBounds.getWidth();
+        diagnostics.subsurfaceVisibleHeight = bounds.visibleSurfaceBounds.getHeight();
+
+        if (bounds == previous || ! (wasVisible || isVisible))
+            return;
+
+        if (! isVisible)
+        {
+            unmapSurface();
+            updateSurfacesOnThisSurface();
+            return;
+        }
+
+        const auto isOrWasClipped = previous.isClipped() || bounds.isClipped();
+
+        if (isOrWasClipped)
+        {
+            // The position is applied by the parent's commit. Holding back this surface's changes
+            // until then keeps the part that is shown in step with the position.
+            attachment.subsurface->setSync();
+            attachment.waitingForParentCommit = true;
+        }
+
+        attachment.subsurface->setPosition (bounds.visibleSurfaceBounds.getPosition());
+
+        // The surfaces on this one are placed relative to the part of it that is shown, and their
+        // positions are applied by this surface's commit, so they are updated before it.
+        updateSurfacesOnThisSurface();
+
+        if (isOrWasClipped && attachedGeometry.has_value())
+        {
+            applyViewport (*attachedGeometry);
+            ++diagnostics.commitsSubmitted;
+            commitSurface();
+        }
+
+        if (! wasVisible)
+            repaint (logicalBounds.withZeroOrigin());
+
+        if (const auto positionCommit = parent.commitSubsurfacePosition (commit))
+        {
+            positionHistory.recordPositionForCommit (*positionCommit,
+                                                     bounds.visibleSurfaceBounds.getPosition(),
+                                                     parent.lastProcessedCommitSequence);
+        }
+        else
+        {
+            subsurfacePositionCommitted();
+        }
+    }
+
+    void updateSubsurfaceChildren()
+    {
+        subsurfaceChildren.call ([] (auto& child) { child.subsurfaceParentBoundsChanged(); });
+    }
+
+    void updateSurfacesOnThisSurface()
+    {
+        for (auto* openGLSurface : openGLSurfaces)
+            openGLSurface->handleVisibleAreaChanged();
+
+        updateSubsurfaceChildren();
+    }
+
+    void surfaceBoundsChanged (SubsurfaceCommit commit = SubsurfaceCommit::immediately)
+    {
+        if (auto* subsurfaceRole = getSubsurfaceRole())
+            updateSubsurfaceBounds (*subsurfaceRole, commit);
+        else
+            updateSubsurfaceChildren();
+    }
+
+    // The part of this window that is shown, which is all of it unless it is clipped by the window
+    // it is embedded in. It is relative to the window's logical origin.
+    Rectangle<int> getVisibleLogicalBounds() const
+    {
+        const auto* bounds = getSubsurfaceBounds();
+
+        // An embedded window isn't shown while it has no parent to be shown in
+        if (bounds == nullptr && getSubsurfaceRole() != nullptr)
+            return {};
+
+        if (bounds == nullptr || ! bounds->isClipped())
+            return logicalBounds.withZeroOrigin();
+
+        const auto visibleArea = (bounds->visibleSurfaceBounds - bounds->surfaceBounds.getPosition()).toFloat();
+
+        return Rectangle<float> { convertSurfacePointToLogical (visibleArea.getTopLeft()),
+                                  convertSurfacePointToLogical (visibleArea.getBottomRight()) }.toNearestInt();
+    }
+
+    // The part of this window that is shown, in the coordinates of its wl_surface
+    Rectangle<int> getVisibleSurfaceBounds() const
+    {
+        if (getSubsurfaceRole() != nullptr)
+        {
+            const auto* bounds = getSubsurfaceBounds();
+            return bounds != nullptr ? bounds->visibleSurfaceBounds.withZeroOrigin() : Rectangle<int>{};
+        }
+
+        const auto surfaceSize = getSurfaceContentSize();
+        return { surfaceSize.x, surfaceSize.y };
+    }
+
+    bool isAttachedBufferUpToDate() const
+    {
+        const auto geometry = surfaceScale.getBufferGeometry (logicalBounds.withZeroOrigin(), getBufferMappingMethod());
+        return attachedGeometry.has_value() && attachedGeometry->bufferBounds == geometry.bufferBounds;
+    }
+
+    // The position of a subsurface takes effect with the next commit of the surface it is placed on.
+    // Returns the sequence number of that commit, or no value if this surface can't be committed.
+    std::optional<uint64> commitSubsurfacePosition (SubsurfaceCommit commit)
     {
         if (surface == nullptr)
             return std::nullopt;
 
-        child.setPosition (getWaylandSubsurfacePosition (childLogicalBounds,
-                                                         logicalBounds,
-                                                         getSurfaceContentSize()));
-
-        // Subsurface position takes effect with the next parent commit. Repaint the parent
-        // so the position is applied with a complete buffer update.
         nextCommitCarriesPosition = true;
-        repaint (logicalBounds.withZeroOrigin());
-        return nextCommitSequence();
+        const auto positionCommit = nextCommitSequence();
+
+        // A commit of a surface that has been resized would show its previous frame at the new
+        // size, and a surface without a buffer can't be committed on its own, so the position is
+        // applied when either is next painted.
+        if (commit == SubsurfaceCommit::immediately && isAttachedBufferUpToDate())
+        {
+            ++diagnostics.commitsSubmitted;
+            commitSurface();
+            WaylandWindowSystem::getInstance()->flush();
+        }
+        else
+        {
+            // A repaint could wait for ever, as a compositor may send no frame callback to a
+            // surface that is covered by its subsurface.
+            frameCallback.reset();
+            repaint (logicalBounds.withZeroOrigin());
+        }
+
+        return positionCommit;
+    }
+
+    void subsurfacePositionCommitted()
+    {
+        if (auto* subsurfaceRole = getSubsurfaceRole(); subsurfaceRole != nullptr && subsurfaceRole->attachment.has_value())
+            if (std::exchange (subsurfaceRole->attachment->waitingForParentCommit, false))
+                subsurfaceRole->attachment->subsurface->setDesync();
+    }
+
+    void subsurfaceParentBoundsChanged()
+    {
+        surfaceBoundsChanged (SubsurfaceCommit::withNextFrame);
+    }
+
+    void subsurfaceParentDestroyed()
+    {
+        if (auto* subsurfaceRole = getSubsurfaceRole())
+        {
+            hideSubsurface (*subsurfaceRole);
+            subsurfaceRole->parent = nullptr;
+        }
     }
 
     bool resolvePopupOwner (PopupRole& popupRole)
@@ -1771,6 +2001,7 @@ private:
         if (update.bufferGeometryChanged)
         {
             updateToplevelSizeConstraints();
+            surfaceBoundsChanged();
             repaint (logicalBounds.withZeroOrigin());
         }
 
@@ -1821,6 +2052,8 @@ private:
         if (! std::exchange (nextCommitCarriesPosition, false))
             return;
 
+        subsurfaceChildren.call ([] (auto& child) { child.subsurfacePositionCommitted(); });
+
         auto* display = WaylandWindowSystem::getInstance()->getDisplay();
         CommitSync sync { CallbackHandle { WaylandProtocol::wlDisplaySync (display) }, lastCommitSequence };
 
@@ -1861,7 +2094,7 @@ private:
     {
         // A frame callback committed before the first buffer may never fire because the surface
         // is not yet mapped, which would block the initial repaint.
-        if (! configured || ! visible || suspended || ! hasCommittedBuffer || surface == nullptr)
+        if (! configured || ! visible || suspended || ! attachedGeometry.has_value() || surface == nullptr)
             return;
 
         if (frameCallback != nullptr || vBlankListeners.isEmpty())
@@ -1963,6 +2196,7 @@ private:
         }
         else
         {
+            surfaceBoundsChanged();
             repaint (logicalBounds.withZeroOrigin());
         }
 
@@ -2005,6 +2239,7 @@ private:
             ++diagnostics.popupConfigures;
             logicalBounds = convertWaylandPopupConfigureToLogicalBounds (parentRelativeBounds,
                                                                          popupRole->parent.parentCoordinates);
+            surfaceBoundsChanged();
 
             repaint (logicalBounds.withZeroOrigin());
             handleMovedOrResized();
@@ -2214,9 +2449,9 @@ private:
 
     wl_surface* getTextInputFocusSurface() const override
     {
-        if (const auto* subsurfaceRole = getSubsurfaceRole())
+        if (getSubsurfaceRole() != nullptr)
         {
-            auto* parent = subsurfaceRole->parent.get();
+            const auto* parent = getSubsurfaceParent();
             return parent != nullptr ? parent->getTextInputFocusSurface() : nullptr;
         }
 
@@ -2265,13 +2500,10 @@ private:
     {
         if (const auto* subsurfaceRole = getSubsurfaceRole())
         {
-            if (subsurfaceRole->subsurface == nullptr)
+            if (! subsurfaceRole->attachment.has_value() || subsurfaceRole->parent == nullptr)
                 return std::nullopt;
 
-            if (auto* parent = subsurfaceRole->parent.get())
-                return parent->getPopupParentCandidate();
-
-            return std::nullopt;
+            return subsurfaceRole->parent->getPopupParentCandidate();
         }
 
         if (auto* popupRole = getPopupRole())
@@ -2358,37 +2590,28 @@ private:
                                         : WaylandSurfaceScale::BufferMappingMethod::integerBufferScale;
     }
 
-    const WaylandComponentPeer* getSubsurfaceParent() const
-    {
-        if (const auto* subsurfaceRole = getSubsurfaceRole())
-            return subsurfaceRole->parent.get();
-
-        return nullptr;
-    }
-
-    void recordPositionForCommit (uint64 positionCommit)
-    {
-        if (const auto* parent = getSubsurfaceParent())
-            positionHistory.recordPositionForCommit (positionCommit, logicalBounds.getPosition(),
-                                                     parent->lastProcessedCommitSequence);
-    }
-
     Point<float> convertPointerPositionToLogical (Point<float> position) const
     {
-        return convertSurfacePointToLogical (position)
-             + (getEstimatedSurfacePosition() - logicalBounds.getPosition()).toFloat();
+        return convertSurfacePointToLogical (position + getSurfaceOriginOffset().toFloat());
     }
 
-    // A requested subsurface move changes logicalBounds before the parent commits it. Use the
-    // position estimated from the parent's commit replies so a window following the pointer
-    // does not add its own pending move to the reported pointer position.
-    Point<int> getEstimatedSurfacePosition() const
+    // Returns the position of the surface's origin relative to the top left of the whole window,
+    // in surface coordinates. A subsurface that is clipped at its top or left starts part of the
+    // way into the window. A requested subsurface move isn't shown until the parent commits it, so
+    // the origin is estimated from the parent's commit replies, which stops a window following the
+    // pointer from adding its own pending move to the reported pointer position.
+    Point<int> getSurfaceOriginOffset() const
     {
-        if (const auto* parent = getSubsurfaceParent())
-            return positionHistory.getPositionForCommit (parent->lastProcessedCommitSequence)
-                       .value_or (logicalBounds.getPosition());
+        const auto* subsurfaceRole = getSubsurfaceRole();
+        const auto* bounds = getSubsurfaceBounds();
 
-        return logicalBounds.getPosition();
+        if (bounds == nullptr || subsurfaceRole->parent == nullptr)
+            return {};
+
+        const auto origin = positionHistory.getPositionForCommit (subsurfaceRole->parent->lastProcessedCommitSequence)
+                                           .value_or (bounds->visibleSurfaceBounds.getPosition());
+
+        return origin - bounds->surfaceBounds.getPosition();
     }
 
     Point<float> convertSurfacePointToLogical (Point<float> position) const
@@ -2401,7 +2624,7 @@ private:
     ComponentPeer::DragInfo convertDataDragInfo (const ComponentPeer::DragInfo& info) const
     {
         auto result = info;
-        result.position = convertSurfacePointToLogical (info.position.toFloat()).roundToInt();
+        result.position = convertPointerPositionToLogical (info.position.toFloat()).roundToInt();
         return result;
     }
 
@@ -2452,8 +2675,9 @@ private:
     bool configured = false;
     bool visible = false;
     bool suspended = false;
-    bool hasCommittedBuffer = false;
     bool wantsMinimised = false;
+    bool viewportHasSource = false;
+    std::optional<WaylandSurfaceScale::BufferGeometry> attachedGeometry;
     std::optional<WaylandSurfaceScale::Update> configureScaleUpdate;
     WaylandResizeAxesTracker resizeAxesTracker;
     WaylandSurfaceScale surfaceScale;
@@ -2463,6 +2687,7 @@ private:
     detail::WaylandPeerDiagnostics diagnostics;
     std::unique_ptr<WaylandRepaintManager> repainter;
     std::set<OpenGLSurface*> openGLSurfaces;
+    ListenerList<WaylandComponentPeer> subsurfaceChildren;
     uint64 lastCommitSequence = 0;
     uint64 lastProcessedCommitSequence = 0;
     bool nextCommitCarriesPosition = false;
@@ -2625,55 +2850,55 @@ std::optional<detail::WaylandPeerDiagnostics> detail::getWaylandPeerDiagnostics 
 //==============================================================================
 #if JUCE_UNIT_TESTS
 
-class WaylandOpenGLSurfaceCropTests final : public UnitTest
+class WaylandVisibleBufferBoundsTests final : public UnitTest
 {
 public:
-    WaylandOpenGLSurfaceCropTests()
-        : UnitTest ("WaylandOpenGLSurfaceCrop", UnitTestCategories::gui) {}
+    WaylandVisibleBufferBoundsTests()
+        : UnitTest ("WaylandVisibleBufferBounds", UnitTestCategories::gui) {}
 
     void runTest() override
     {
-        const Rectangle<int> topLevelBounds { 100, 80 };
+        const Rectangle<int> parentBounds { 100, 80 };
 
         testCase ("A surface inside the window keeps its entire buffer visible", [&]
         {
-            expect (getOpenGLVisibleBufferBounds ({ 10, 20, 40, 30 }, topLevelBounds, { 80, 60 })
+            expect (getWaylandVisibleBufferBounds ({ 10, 20, 40, 30 }, parentBounds, { 80, 60 })
                     == Rectangle<int> (80, 60));
         });
 
         testCase ("A surface crossing the window's left edge excludes buffer pixels outside the window", [&]
         {
-            expect (getOpenGLVisibleBufferBounds ({ -20, 10, 50, 40 }, topLevelBounds, { 100, 80 })
+            expect (getWaylandVisibleBufferBounds ({ -20, 10, 50, 40 }, parentBounds, { 100, 80 })
                     == Rectangle<int> (40, 0, 60, 80));
         });
 
         testCase ("A surface crossing the window's bottom-right corner keeps only the visible buffer pixels", [&]
         {
-            expect (getOpenGLVisibleBufferBounds ({ 70, 60, 50, 40 }, topLevelBounds, { 100, 80 })
+            expect (getWaylandVisibleBufferBounds ({ 70, 60, 50, 40 }, parentBounds, { 100, 80 })
                     == Rectangle<int> (0, 0, 60, 40));
         });
 
         testCase ("A surface outside the window has no visible buffer pixels", [&]
         {
-            expect (getOpenGLVisibleBufferBounds ({ 110, 10, 50, 40 }, topLevelBounds, { 100, 80 })
+            expect (getWaylandVisibleBufferBounds ({ 110, 10, 50, 40 }, parentBounds, { 100, 80 })
                     .isEmpty());
         });
 
         testCase ("A fractional buffer scale rounds the crop outwards without exceeding the buffer", [&]
         {
-            expect (getOpenGLVisibleBufferBounds ({ -15, -7, 33, 21 }, topLevelBounds, { 50, 32 })
+            expect (getWaylandVisibleBufferBounds ({ -15, -7, 33, 21 }, parentBounds, { 50, 32 })
                     == Rectangle<int> (22, 10, 28, 22));
         });
 
         testCase ("A crop stays inside an attached buffer that has not been resized yet", [&]
         {
-            expect (getOpenGLVisibleBufferBounds ({ 70, 60, 50, 40 }, topLevelBounds, { 25, 20 })
+            expect (getWaylandVisibleBufferBounds ({ 70, 60, 50, 40 }, parentBounds, { 25, 20 })
                     == Rectangle<int> (0, 0, 15, 10));
         });
     }
 };
 
-static WaylandOpenGLSurfaceCropTests waylandOpenGLSurfaceCropTests;
+static WaylandVisibleBufferBoundsTests waylandVisibleBufferBoundsTests;
 
 //==============================================================================
 class WaylandSurfaceRoleTests final : public UnitTest
@@ -2687,8 +2912,10 @@ public:
         constexpr auto temporary = ComponentPeer::windowIsTemporary;
         constexpr auto passive = temporary | ComponentPeer::windowIgnoresMouseClicks;
 
-        testCase ("An explicit parent makes a temporary window a subsurface", [&]
+        testCase ("An explicit parent makes a window a subsurface whatever its style flags", [&]
         {
+            expect (getWaylandSurfaceRoleKind (0, true) == WaylandSurfaceRoleKind::subsurface);
+            expect (getWaylandSurfaceRoleKind (ComponentPeer::windowHasTitleBar, true) == WaylandSurfaceRoleKind::subsurface);
             expect (getWaylandSurfaceRoleKind (temporary, true) == WaylandSurfaceRoleKind::subsurface);
             expect (getWaylandSurfaceRoleKind (passive, true) == WaylandSurfaceRoleKind::subsurface);
         });
@@ -2699,9 +2926,9 @@ public:
             expect (getWaylandSurfaceRoleKind (passive, false) == WaylandSurfaceRoleKind::popup);
         });
 
-        testCase ("An explicit parent does not turn a regular window into a subsurface", [&]
+        testCase ("A parentless regular window is a toplevel", [&]
         {
-            expect (getWaylandSurfaceRoleKind (0, true) == WaylandSurfaceRoleKind::toplevel);
+            expect (getWaylandSurfaceRoleKind (0, false) == WaylandSurfaceRoleKind::toplevel);
         });
     }
 };

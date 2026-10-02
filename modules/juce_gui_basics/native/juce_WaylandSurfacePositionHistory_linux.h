@@ -36,7 +36,7 @@ namespace juce
 {
 
 /*
-    Stores logical subsurface positions associated with recent parent commits.
+    Stores subsurface positions associated with recent parent commits.
 
     A moving subsurface may receive input relative to an older position than JUCE has requested.
     This history lets the peer estimate the surface origin to use when converting those coordinates.

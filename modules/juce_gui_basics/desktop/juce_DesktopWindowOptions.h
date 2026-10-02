@@ -83,6 +83,20 @@ public:
     */
     [[nodiscard]] DesktopWindowOptions withParentX11Window (uint64_t window) const          { return withParent<X11WindowParent> (window); }
 
+    /** Sets a Wayland wl_surface in which the component should place itself as a child
+        surface, instead of creating a top-level window.
+
+        The surface must belong to another JUCE window in this process, and is the value
+        returned by that window's ComponentPeer::getNativeHandle(). Any other surface is
+        ignored. The component's bounds are then relative to that surface, and the
+        component is clipped to it if the compositor supports wp_viewporter. If that
+        window is deleted or recreated, the component stays hidden until it is removed
+        from the desktop and added to a new surface.
+
+        This is used by Wayland windows on Linux and BSD and has no effect elsewhere.
+    */
+    [[nodiscard]] DesktopWindowOptions withParentWaylandSurface (void* surface) const       { return withParent<WaylandSurfaceParent> (surface); }
+
     /** Sets the component that the window is opened from.
 
         The new window is kept above the window containing that component without being
@@ -126,6 +140,9 @@ public:
     /** Returns the X11 window to attach to. */
     uint64_t getParentX11Window() const noexcept        { return getParent<X11WindowParent>(); }
 
+    /** Returns the Wayland wl_surface to attach to. */
+    void* getParentWaylandSurface() const noexcept      { return getParent<WaylandSurfaceParent>(); }
+
     /** Returns the component that the window is opened from, or nullptr if none was set. */
     Component* getAssociatedComponent() const noexcept  { return associatedComponent; }
 
@@ -136,6 +153,7 @@ private:
     struct NSViewParent             { void* handle = nullptr; };
     struct HWNDParent               { void* handle = nullptr; };
     struct X11WindowParent          { uint64_t handle = 0; };
+    struct WaylandSurfaceParent     { void* handle = nullptr; };
 
     using NativeParent = std::variant<std::monostate,
                                       UIViewParent,
@@ -143,7 +161,8 @@ private:
                                       AndroidViewGroupParent,
                                       NSViewParent,
                                       HWNDParent,
-                                      X11WindowParent>;
+                                      X11WindowParent,
+                                      WaylandSurfaceParent>;
 
     template <typename Parent, typename Handle>
     DesktopWindowOptions withParent (Handle handle) const
