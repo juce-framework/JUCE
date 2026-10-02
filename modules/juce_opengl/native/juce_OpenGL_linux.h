@@ -233,6 +233,8 @@ public:
 
             if (! window.isValid())
                 return;
+
+            window.setVisibleAreaChangedCallback ([this] { updateWindowPosition(); });
         }
         else
         {

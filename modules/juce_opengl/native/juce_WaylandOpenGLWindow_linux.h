@@ -123,6 +123,11 @@ public:
         frameReadyCallback = std::move (callback);
     }
 
+    void setVisibleAreaChangedCallback (std::function<void()> callback)
+    {
+        surface->setVisibleAreaChangedCallback (std::move (callback));
+    }
+
     bool isReadyForRender (bool useFrameCallbacks) const noexcept
     {
         return visible && (! useFrameCallbacks || frameReady.load());

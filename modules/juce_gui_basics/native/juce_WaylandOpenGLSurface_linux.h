@@ -61,6 +61,10 @@ public:
     // Called from the GL thread to request the compositor's next frame opportunity.
     // The callback is invoked later on the message thread.
     virtual bool requestFrameCallback (std::function<void()> callback) = 0;
+
+    // The callback is invoked on the message thread when a window that is embedded in another
+    // one is clipped differently by it, after which updateBounds() returns a different result.
+    virtual void setVisibleAreaChangedCallback (std::function<void()> callback) = 0;
 };
 
 JUCE_API bool isWaylandComponentPeer (const ComponentPeer*);

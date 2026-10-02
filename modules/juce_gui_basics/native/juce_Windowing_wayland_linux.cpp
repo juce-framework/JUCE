@@ -942,10 +942,20 @@ private:
             return true;
         }
 
+        void setVisibleAreaChangedCallback (std::function<void()> callback) override
+        {
+            visibleAreaChangedCallback = std::move (callback);
+        }
+
         void handleParentCommit()
         {
             if (std::exchange (waitingForParentCommit, false))
                 subsurface->setDesync();
+        }
+
+        void handleVisibleAreaChanged()
+        {
+            NullCheckedInvocation::invoke (visibleAreaChangedCallback);
         }
 
     private:
@@ -1063,6 +1073,7 @@ private:
         std::mutex frameCallbackMutex;
         CallbackHandle frameCallback;
         std::function<void()> frameCallbackFunction;
+        std::function<void()> visibleAreaChangedCallback;
         Crop crop;
         bool waitingForParentCommit = false;
 
