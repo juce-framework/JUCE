@@ -129,10 +129,12 @@ public:
 
             X11Symbols::getInstance()->xSendEvent (display, managerWin, False, NoEventMask, &ev);
             X11Symbols::getInstance()->xSync (display, False);
+            dockRequested = true;
         }
     }
 
     Image image;
+    bool dockRequested = false;
 
 private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Pimpl)
@@ -158,6 +160,9 @@ void SystemTrayIconComponent::setIconImage (const Image& colourImage, const Imag
         if (isGnomeShellWindowManager())
         {
             setOpaque (true);
+
+            // A visible component's new window would be mapped before the tray manager is asked to take it
+            setVisible (false);
             removeFromDesktop();
         }
 
@@ -165,8 +170,14 @@ void SystemTrayIconComponent::setIconImage (const Image& colourImage, const Imag
             addToDesktop (0);
 
         pimpl.reset (new Pimpl ((Window) getWindowHandle()));
-        setVisible (true);
-        toFront (false);
+
+        // The tray manager maps the window once it has taken it. Mapping it before then makes it a
+        // top-level window for a moment, which can take the focus from the application's window.
+        if (! pimpl->dockRequested)
+        {
+            setVisible (true);
+            toFront (false);
+        }
     }
 
     pimpl->image = colourImage;

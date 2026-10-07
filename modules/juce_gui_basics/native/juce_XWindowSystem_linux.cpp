@@ -3823,7 +3823,14 @@ void XWindowSystem::handleWindowMessage (LinuxComponentPeer* peer, XEvent& event
             break;
 
         case MapNotify:
-            peer->handleBroughtToFront();
+            // An embedder such as a system tray maps a window that was handed to it. A window that
+            // was mapped by its peer may have been hidden again before this event arrived.
+            if (! peer->hasRequestedMapping)
+                peer->getComponent().setVisible (true);
+
+            if (ComponentPeer::isValidPeer (peer))
+                peer->handleBroughtToFront();
+
             break;
 
         default:
