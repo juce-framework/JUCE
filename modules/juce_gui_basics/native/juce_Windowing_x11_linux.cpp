@@ -316,6 +316,7 @@ public:
 
     void setVisible (bool shouldBeVisible) override
     {
+        hasRequestedMapping |= shouldBeVisible;
         XWindowSystem::getInstance()->setVisible (windowH, shouldBeVisible);
     }
 
@@ -605,6 +606,7 @@ public:
     static bool isActiveApplication;
     bool focused = false;
     bool containsPointer = false;
+    bool hasRequestedMapping = false;
     bool inConfigureNotifyHandler = false;
 
     unsigned long getMoveResizeSerial() const
