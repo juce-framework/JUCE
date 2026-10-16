@@ -1576,6 +1576,8 @@ struct MP3Stream
         return true;
     }
 
+    bool needsToSyncBitStream() const noexcept { return needToSyncBitStream; }
+
     MP3Frame frame;
     VBRTagData vbrTagData;
     BufferedInputStream stream;
@@ -2962,14 +2964,29 @@ public:
         skipID3();
         const int64 streamPos = stream.stream.getPosition();
 
-        if (readNextBlock())
+        if (! readNextBlock())
+            return;
+
+        // Most binary data contains something that passes for a frame header within a few
+        // kilobytes, so finding one isn't proof of an MP3 stream. Check that the next couple
+        // of frames start exactly where the previous one ends, as they wouldn't in random data.
+        for (int i = 0; i < 2; ++i)
         {
-            bitsPerSample = 32;
-            usesFloatingPointData = true;
-            sampleRate = stream.frame.getFrequency();
-            numChannels = (unsigned int) stream.frame.numChannels;
-            lengthInSamples = findLength (streamPos);
+            const auto gotFrame = readNextBlock();
+
+            if (stream.needsToSyncBitStream())
+                return; // a header turned up somewhere other than where the previous frame ended
+
+            if (! gotFrame)
+                break; // no further header anywhere: the end of the stream, or trailing metadata
         }
+
+        bitsPerSample = 32;
+        usesFloatingPointData = true;
+        sampleRate = stream.frame.getFrequency();
+        numChannels = (unsigned int) stream.frame.numChannels;
+        lengthInSamples = findLength (streamPos);
+        currentPosition = -1; // the decoded data is no longer the first frame's, so the first read has to seek
     }
 
     bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
@@ -3171,6 +3188,57 @@ std::unique_ptr<AudioFormatWriter> MP3AudioFormat::createWriterFor (std::unique_
     jassertfalse; // not yet implemented!
     return nullptr;
 }
+
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+class MP3AudioFormatTests final : public UnitTest
+{
+public:
+    MP3AudioFormatTests() : UnitTest ("MP3AudioFormat", UnitTestCategories::audio) {}
+
+    void runTest() override
+    {
+        // MPEG-1 Layer III, 44.1 kHz, 128 kbps, stereo, no CRC, followed by an empty frame body
+        const uint8 header[] = { 0xff, 0xfb, 0x90, 0x00 };
+        MemoryBlock singleFrame (417, true);
+        singleFrame.copyFrom (header, 0, sizeof (header));
+
+        const auto expectSingleFrameOfSilence = [this] (const MemoryBlock& data)
+        {
+            MP3AudioFormat format;
+            std::unique_ptr<AudioFormatReader> reader (format.createReaderFor (new MemoryInputStream (data, false), true));
+            expect (reader != nullptr);
+
+            if (reader == nullptr)
+                return;
+
+            expectEquals ((int) reader->sampleRate, 44100);
+            expectEquals ((int) reader->numChannels, 2);
+            expectEquals (reader->lengthInSamples, (int64) 1152);
+
+            AudioBuffer<float> buffer (2, (int) reader->lengthInSamples);
+            expect (reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true));
+            expectWithinAbsoluteError (buffer.getMagnitude (0, buffer.getNumSamples()), 0.0f, 1.0e-6f);
+        };
+
+        beginTest ("A file consisting of a single frame can be opened");
+        expectSingleFrameOfSilence (singleFrame);
+
+        beginTest ("A single frame followed by an ID3v1 tag can be opened");
+        {
+            auto data = singleFrame;
+            MemoryBlock tag (128, true);
+            tag.copyFrom ("TAG", 0, 3);
+            data.append (tag.getData(), tag.getSize());
+            expectSingleFrameOfSilence (data);
+        }
+    }
+};
+
+static MP3AudioFormatTests mp3AudioFormatTests;
+
+#endif
 
 #endif
 
