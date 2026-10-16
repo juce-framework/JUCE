@@ -81,12 +81,12 @@ void AudioFormatManager::registerBasicFormats()
     registerFormat (new CoreAudioFormat(), false);
    #endif
 
-   #if JUCE_USE_MP3AUDIOFORMAT
-    registerFormat (new MP3AudioFormat(), false);
-   #endif
-
    #if JUCE_USE_WINDOWS_MEDIA_FORMAT
     registerFormat (new WindowsMediaAudioFormat(), false);
+   #endif
+
+   #if JUCE_USE_MP3AUDIOFORMAT
+    registerFormat (new MP3AudioFormat(), false);
    #endif
 }
 
