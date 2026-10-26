@@ -1528,6 +1528,8 @@ public:
 
     int getNumOverloads() const { return processor.getNumOverloads(); }
 
+    void deviceSetupChanged() { detectedSetupChange = true; }
+
 private:
     void stopInternal()
     {
@@ -1594,7 +1596,6 @@ private:
         {
             JUCE_COREAUDIO_LOG ("Detected buffer size change from ", setup.bufferSize, " samples -> ", numSamples, " samples");
             listener->deviceSetupChanged();
-            detectedSetupChange = true;
             return;
         }
 
@@ -2265,6 +2266,7 @@ private:
         void deviceSetupChanged() final
         {
             JUCE_COREAUDIO_LOG ("Device setup changed");
+            playbackHandler.deviceSetupChanged();
             triggerAsyncUpdate();
         }
 
