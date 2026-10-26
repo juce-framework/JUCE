@@ -1404,6 +1404,12 @@ private:
             return (size_t) buffer.mDataByteSize / (size_t) buffer.mNumberChannels / sizeof (float);
         });
 
+        for (UInt32 i = 0; i < outOutputData->mNumberBuffers; ++i)
+        {
+            if (auto& buffer = outOutputData->mBuffers[i]; buffer.mData != nullptr)
+                zeromem (buffer.mData, buffer.mDataByteSize);
+        }
+
         listener->audioDeviceProcessorCallback (numSamples,
                                                 inNow,
                                                 inInputData,
