@@ -1590,14 +1590,16 @@ private:
         if (! lock.isLocked() || detectedSetupChange)
             return;
 
-        using Direction = PlaybackDirection;
-
+        // There is no reliable callback to detect when the buffer size actually
+        // changes, so we trigger it from here instead.
         if (numSamples != setup.bufferSize)
         {
             JUCE_COREAUDIO_LOG ("Detected buffer size change from ", setup.bufferSize, " samples -> ", numSamples, " samples");
             listener->deviceSetupChanged();
             return;
         }
+
+        using Direction = PlaybackDirection;
 
         auto inputSamples = buffers[Direction::input].getArrayOfWritePointers();
 
