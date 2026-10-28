@@ -2279,12 +2279,25 @@ private:
             if (wasPlaying)
                 playbackHandler.stop();
 
-            if (deviceConfigurator.reconfigure() == DeviceConfigurator::Error::none
-                && wasPlaying
-                && callback != nullptr)
+            switch (deviceConfigurator.reconfigure())
             {
-                description.rebuild (ioDevices);
-                playbackHandler.start (this, deviceConfigurator.getCurrentSetup(), description.getChannelMap(), callback);
+                case DeviceConfigurator::Error::none:
+                    if (! wasPlaying || callback == nullptr)
+                        return;
+
+                    description.rebuild (ioDevices);
+                    playbackHandler.start (this, deviceConfigurator.getCurrentSetup(), description.getChannelMap(), callback);
+                    break;
+
+                case DeviceConfigurator::Error::failedToSetBufferSize:
+                    if (callback != nullptr)
+                        callback->audioDeviceError ("Failed to set buffer size");
+                    break;
+
+                case DeviceConfigurator::Error::failedToSetSampleRate:
+                    if (callback != nullptr)
+                        callback->audioDeviceError ("Failed to set sample rate");
+                    break;
             }
         }
 
