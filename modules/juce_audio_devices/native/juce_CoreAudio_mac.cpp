@@ -1471,6 +1471,7 @@ public:
 
         setup = newSetup;
         activeChannelMap = {};
+        suspendedUntil = std::numeric_limits<UInt64>::max();
         detectedSetupChange = false;
 
         for (const auto direction : getAllPlaybackDirections())
@@ -1495,7 +1496,17 @@ public:
         callback->audioDeviceAboutToStart (juceDevice);
         playing = true;
 
-        if (! processor.start())
+        if (processor.start())
+        {
+            // We suspend the callbacks for 500ms to prevent bursts of noise
+            // that can be caused due to a mismatch between the reported
+            // settings of a device and the actual settings. For example
+            // following a change in sample rate. There is no deterministic way
+            // to make sure these are synchronised. Starting the device can take
+            // longer than this, so only start counting once it has started.
+            suspendedUntil = mach_absolute_time() + timeConversions.nanosToHostTime (500'000'000);
+        }
+        else
         {
             callback->audioDeviceError ("Failed to start device");
             stopInternal();
@@ -1579,7 +1590,7 @@ private:
     }
 
     void audioDeviceProcessorCallback (int numSamples,
-                                       const AudioTimeStamp*,
+                                       const AudioTimeStamp* inNow,
                                        const AudioBufferList* inInputData,
                                        const AudioTimeStamp* inInputTime,
                                        AudioBufferList* outOutputData,
@@ -1601,6 +1612,17 @@ private:
 
         using Direction = PlaybackDirection;
 
+        const auto isHostTimeValid = [] (const auto* timeStamp)
+        {
+            return timeStamp != nullptr
+                && (timeStamp->mFlags & kAudioTimeStampHostTimeValid) != 0;
+        };
+
+        const auto now = isHostTimeValid (inNow) ? inNow->mHostTime : mach_absolute_time();
+
+        if (now < suspendedUntil)
+            return;
+
         auto inputSamples = buffers[Direction::input].getArrayOfWritePointers();
 
         forEachActiveSample (inInputData,
@@ -1615,10 +1637,10 @@ private:
 
         AudioIODeviceCallbackContext context;
 
-        auto* timeStamp = buffers[Direction::output].getNumChannels() > 0 ? inOutputTime
-                                                                          : inInputTime;
+        const auto* timeStamp = buffers[Direction::output].getNumChannels() > 0 ? inOutputTime
+                                                                                : inInputTime;
 
-        if (timeStamp != nullptr)
+        if (isHostTimeValid (timeStamp))
         {
             hostTimeNs = timeConversions.hostTimeToNanos (timeStamp->mHostTime);
             context.hostTimeNs = &hostTimeNs;
@@ -1650,6 +1672,7 @@ private:
     AudioDeviceProcessor processor { coreAudioDevice, this };
     std::map<PlaybackDirection, AudioBuffer<float>> buffers;
     std::atomic<bool> playing{};
+    std::atomic<UInt64> suspendedUntil{};
     std::atomic<bool> detectedSetupChange{};
     CoreAudioTimeConversions timeConversions;
     mutable SpinLock mutex;
