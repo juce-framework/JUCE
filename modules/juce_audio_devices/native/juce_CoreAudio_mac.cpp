@@ -2035,6 +2035,8 @@ private:
 
             const std::scoped_lock lock { mutex };
 
+            playbackHandler.stop();
+
             JUCE_COREAUDIO_LOG ("Opening device...");
 
             const ScopeGuard scope { [&] { JUCE_COREAUDIO_LOG (isOpen() ? "Device opened" : ("Failed to open device: " + lastError)); }};
