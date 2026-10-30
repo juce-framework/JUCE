@@ -404,7 +404,11 @@ public:
        #endif
 
         if (! isFlagSet (stateToUse, StateFlags::pendingRender) && noAutomaticRepaint)
+        {
+            // Work from executeOnGLThread() runs without rendering a frame
+            doWorkWhileWaitingForLock (contextActivator);
             return RenderStatus::noWork;
+        }
 
         const auto isUpdating = isFlagSet (stateToUse, StateFlags::paintComponents);
 
@@ -787,7 +791,7 @@ public:
                 workQueue.add (worker);
 
                 renderThread->abortLock();
-                context.triggerRepaint();
+                renderThread->triggerRepaint();
 
                 blocker->block();
             }
@@ -796,7 +800,7 @@ public:
                 workQueue.add (std::move (workerToUse));
 
                 renderThread->abortLock();
-                context.triggerRepaint();
+                renderThread->triggerRepaint();
             }
         }
         else
