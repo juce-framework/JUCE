@@ -1937,6 +1937,19 @@ private:
         {
             if (getAvailableSampleRates().isEmpty())
                 lastError = TRANS ("No matching sample rates");
+
+            for (auto& device : ioDevices)
+            {
+                if (! device.isValid())
+                    continue;
+
+                onSubDeviceDied.push_back (device.createPropertyListener (kAudioDevicePropertyDeviceIsAlive, [&]
+                {
+                    JUCE_COREAUDIO_LOG ("IO device removed");
+                    ioDeviceRemovalPending = true;
+                    triggerAsyncUpdate();
+                }));
+            }
         }
 
         AudioDevice getCoreAudioDevice (PlaybackDirection direction) const
@@ -2272,6 +2285,13 @@ private:
 
             const std::scoped_lock lock { mutex };
 
+            if (ioDeviceRemovalPending.exchange (false))
+            {
+                playbackHandler.stop();
+                opened = false;
+                return;
+            }
+
             if (! isOpen())
                 return;
 
@@ -2319,7 +2339,9 @@ private:
         DeviceConfigurator deviceConfigurator { this, aggregateDevice, this };
         DeviceSetup currentSetup { deviceConfigurator.getCurrentSetup() };
         PlaybackHandler playbackHandler { aggregateDevice, this };
+        std::vector<std::shared_ptr<PropertyListener>> onSubDeviceDied;
         std::atomic<bool> opened{};
+        std::atomic<bool> ioDeviceRemovalPending{};
         std::mutex mutex;
     };
 
