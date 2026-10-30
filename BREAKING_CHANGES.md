@@ -4,6 +4,29 @@
 
 ## Change
 
+OpenGLContext::executeOnGLThread() no longer renders a frame after running
+the functor.
+
+**Possible Issues**
+
+Code that changed what a context draws from inside the functor, such as
+uploading a texture, and relied on the frame that followed to show the change
+will see nothing until the context next repaints.
+
+**Workaround**
+
+Call OpenGLContext::triggerRepaint() after executeOnGLThread() when the work
+changes what is drawn, or render from OpenGLRenderer::renderOpenGL().
+
+**Rationale**
+
+The frame was a side effect of waking the render thread to run the functor.
+When frames are paced from the display's vertical blank it was rendered
+between vblanks, so the context ran above the display's rate.
+
+
+## Change
+
 On Windows, an OpenGLContext with continuous repainting enabled now renders
 one frame per vertical blank of the display showing it, with the swap interval
 set to 0, rather than letting SwapBuffers block with a swap interval of 1.

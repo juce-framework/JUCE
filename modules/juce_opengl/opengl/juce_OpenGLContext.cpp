@@ -409,7 +409,11 @@ public:
        #endif
 
         if (! isFlagSet (stateToUse, StateFlags::pendingRender) && noAutomaticRepaint)
+        {
+            // Work from executeOnGLThread() runs without rendering a frame
+            doWorkWhileWaitingForLock (contextActivator);
             return RenderStatus::noWork;
+        }
 
        #if JUCE_LINUX || JUCE_BSD
         if (! nativeContext->isReadyForRender())
@@ -802,7 +806,7 @@ public:
                 workQueue.add (worker);
 
                 renderThread->abortLock();
-                context.triggerRepaint();
+                renderThread->triggerRepaint();
 
                 blocker->block();
             }
@@ -811,7 +815,7 @@ public:
                 workQueue.add (std::move (workerToUse));
 
                 renderThread->abortLock();
-                context.triggerRepaint();
+                renderThread->triggerRepaint();
             }
         }
         else
