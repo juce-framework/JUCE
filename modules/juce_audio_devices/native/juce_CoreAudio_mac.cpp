@@ -36,6 +36,45 @@ namespace juce
 {
 
 //==============================================================================
+// Enable logging for basic lifecycle and error messages
+#ifndef JUCE_COREAUDIO_LOGGING_ENABLED
+ #define JUCE_COREAUDIO_LOGGING_ENABLED 0
+#endif
+
+// Internal use only: enables logging of all CoreAudio device properties for testing
+#ifndef JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES
+ #define JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES 0
+#endif
+
+// Internal use only: makes the aggregate device visible in Audio MIDI Setup for testing
+#ifndef JUCE_INTERNAL_COREAUDIO_PUBLIC_AGGREGATE_DEVICE
+ #define JUCE_INTERNAL_COREAUDIO_PUBLIC_AGGREGATE_DEVICE 0
+#endif
+
+#if JUCE_COREAUDIO_LOGGING_ENABLED || JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES
+ template <typename... Args>
+ void logCoreAudioMessage (Args&&... args)
+ {
+     String message;
+     (message += ... += String { std::forward<Args> (args) });
+
+     Logger::writeToLog ("CoreAudio: " + message);
+ }
+#endif
+
+#if JUCE_COREAUDIO_LOGGING_ENABLED
+ #define JUCE_COREAUDIO_LOG(...) logCoreAudioMessage (__VA_ARGS__)
+#else
+ #define JUCE_COREAUDIO_LOG(...)
+#endif
+
+#if JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES
+ #define JUCE_COREAUDIO_LOG_PROPERTY(...) logCoreAudioMessage (__VA_ARGS__)
+#else
+ #define JUCE_COREAUDIO_LOG_PROPERTY(...)
+#endif
+
+//==============================================================================
 class ScopedCFDictionary;
 
 class ScopedCFArray
@@ -91,25 +130,6 @@ void ScopedCFArray::appendDictionary (const ScopedCFDictionary& dictionary)
 }
 
 //==============================================================================
-#ifndef JUCE_COREAUDIO_LOGGING_ENABLED
- #define JUCE_COREAUDIO_LOGGING_ENABLED 0
-#endif
-
-#if JUCE_COREAUDIO_LOGGING_ENABLED
- template <typename... Args>
- void logCoreAudioMessage (Args&&... args)
- {
-     String message;
-     (message += ... += String { std::forward<Args> (args) });
-
-     Logger::writeToLog ("CoreAudio: " + message);
- }
-
- #define JUCE_COREAUDIO_LOG(...) logCoreAudioMessage (__VA_ARGS__)
-#else
- #define JUCE_COREAUDIO_LOG(...)
-#endif
-
 template <typename IntType>
 static String getFourCharStringOrHex (IntType value)
 {
@@ -152,6 +172,7 @@ static bool checkStatus (OSStatus status, OnError&& onError = {})
     return false;
 }
 
+//==============================================================================
 class OSStatusHandler
 {
 public:
@@ -172,6 +193,7 @@ protected:
     virtual void onError (const String&) const {}
 };
 
+//==============================================================================
 template <typename Fn>
 static bool tryMultiple (Fn predicate, int maxNumTries)
 {
@@ -477,7 +499,7 @@ public:
         jassert (isValid());
         JUCE_COREAUDIO_LOG ("Instantiated AudioObject: ", objectId);
 
-       #if JUCE_COREAUDIO_LOGGING_ENABLED
+       #if JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES
         AudioObjectShow (objectId);
        #endif
     }
@@ -532,19 +554,19 @@ public:
     template <typename PropertyType>
     bool setProperty (PropertyAddress address, const PropertyType& newValue)
     {
-        JUCE_COREAUDIO_LOG ("Setting property...");
-        JUCE_COREAUDIO_LOG ("  Object:   ", getId());
-        JUCE_COREAUDIO_LOG ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
-        JUCE_COREAUDIO_LOG ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
-        JUCE_COREAUDIO_LOG ("  Element:  ", getFourCharStringOrHex (address.get()->mElement));
+        JUCE_COREAUDIO_LOG_PROPERTY ("Setting property...");
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Object:   ", getId());
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Element:  ", getFourCharStringOrHex (address.get()->mElement));
 
         if (! isPropertySettable (address))
         {
-            JUCE_COREAUDIO_LOG ("  Property not settable!");
+            JUCE_COREAUDIO_LOG_PROPERTY ("  Property not settable!");
             return false;
         }
 
-        JUCE_COREAUDIO_LOG ("  Value: ", propertyValueToString (newValue));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Value: ", propertyValueToString (newValue));
 
         return setPropertyData (address, DataType { newValue });
     }
@@ -600,7 +622,7 @@ private:
         if (checkStatus (AudioObjectGetPropertyDataSize (getId(), address.get(), arg.size, arg.data, &size)))
             return (size_t) size;
 
-        JUCE_COREAUDIO_LOG (" Failed to get property size!");
+        JUCE_COREAUDIO_LOG_PROPERTY (" Failed to get property size!");
         return {};
     }
 
@@ -614,11 +636,11 @@ private:
 
         if (size == 0)
         {
-            JUCE_COREAUDIO_LOG ("  Property has a size of 0!");
+            JUCE_COREAUDIO_LOG_PROPERTY ("  Property has a size of 0!");
             return {};
         }
 
-        JUCE_COREAUDIO_LOG ("  Property size: ", size, " bytes");
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Property size: ", size, " bytes");
 
         const auto result = checkStatus (AudioObjectGetPropertyData (getId(),
                                                                      address.get(),
@@ -629,11 +651,11 @@ private:
 
         if (result == false)
         {
-            JUCE_COREAUDIO_LOG ("  Failed to get property!");
+            JUCE_COREAUDIO_LOG_PROPERTY ("  Failed to get property!");
             return false;
         }
 
-        JUCE_COREAUDIO_LOG ("  ", size, " bytes retrieved");
+        JUCE_COREAUDIO_LOG_PROPERTY ("  ", size, " bytes retrieved");
 
         if (size == 0)
             return {};
@@ -671,16 +693,16 @@ private:
     template <typename PropertyType>
     std::vector<PropertyType> getPropertyArray (PropertyAddress address, DataType arg) const
     {
-        JUCE_COREAUDIO_LOG ("Getting property array...");
-        JUCE_COREAUDIO_LOG ("  Object:   ", getId());
-        JUCE_COREAUDIO_LOG ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
-        JUCE_COREAUDIO_LOG ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
+        JUCE_COREAUDIO_LOG_PROPERTY ("Getting property array...");
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Object:   ", getId());
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
 
         const auto size = getPropertySize (address, arg);
 
         std::vector<PropertyType> values (size / sizeof (PropertyType));
 
-        JUCE_COREAUDIO_LOG ("  NumElements: ", values.size());
+        JUCE_COREAUDIO_LOG_PROPERTY ("  NumElements: ", values.size());
 
         if (values.empty())
             return {};
@@ -688,9 +710,9 @@ private:
         if (! copyPropertyData (address, Span { values }, arg))
             return {};
 
-       #if JUCE_COREAUDIO_LOGGING_ENABLED
+       #if JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES
         for (const auto& [index, value] : enumerate (values))
-            JUCE_COREAUDIO_LOG ("  Value ", index, ": ", propertyValueToString (value));
+            JUCE_COREAUDIO_LOG_PROPERTY ("  Value ", index, ": ", propertyValueToString (value));
        #endif
 
         return values;
@@ -699,11 +721,11 @@ private:
     template <typename PropertyType>
     std::optional<PropertyType> getProperty (PropertyAddress address, DataType arg) const
     {
-        JUCE_COREAUDIO_LOG ("Getting property...");
-        JUCE_COREAUDIO_LOG ("  Object:   ", getId());
-        JUCE_COREAUDIO_LOG ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
-        JUCE_COREAUDIO_LOG ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
-        JUCE_COREAUDIO_LOG ("  Element:  ", getFourCharStringOrHex (address.get()->mElement));
+        JUCE_COREAUDIO_LOG_PROPERTY ("Getting property...");
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Object:   ", getId());
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Element:  ", getFourCharStringOrHex (address.get()->mElement));
 
         const auto size = getPropertySize (address, arg);
 
@@ -715,18 +737,18 @@ private:
         if (! copyPropertyData (address, Span { &value, 1 }, arg))
             return {};
 
-        JUCE_COREAUDIO_LOG ("  Value: ", propertyValueToString (value));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Value: ", propertyValueToString (value));
         return value;
     }
 
     template <typename PropertyType>
     TypedMemoryBlock<PropertyType> getVariableSizeProperty (PropertyAddress address, DataType arg) const
     {
-        JUCE_COREAUDIO_LOG ("Getting property...");
-        JUCE_COREAUDIO_LOG ("  Object:   ", getId());
-        JUCE_COREAUDIO_LOG ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
-        JUCE_COREAUDIO_LOG ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
-        JUCE_COREAUDIO_LOG ("  Element:  ", getFourCharStringOrHex (address.get()->mElement));
+        JUCE_COREAUDIO_LOG_PROPERTY ("Getting property...");
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Object:   ", getId());
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Selector: ", getFourCharStringOrHex (address.get()->mSelector));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Scope:    ", getFourCharStringOrHex (address.get()->mScope));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Element:  ", getFourCharStringOrHex (address.get()->mElement));
 
         MemoryBlock block (getPropertySize (address, arg));
 
@@ -738,7 +760,7 @@ private:
 
         TypedMemoryBlock<PropertyType> value { std::move (block) };
 
-        JUCE_COREAUDIO_LOG ("  Value: ", propertyValueToString (*value.get()));
+        JUCE_COREAUDIO_LOG_PROPERTY ("  Value: ", propertyValueToString (*value.get()));
         return value;
     }
 
@@ -1300,7 +1322,7 @@ private:
         description.setString (kAudioAggregateDeviceUIDKey, Uuid{}.toString());
         description.setString (kAudioAggregateDeviceClockDeviceKey, clockingDeviceUid);
         description.setString (subDeviceKey, clockingDeviceUid);
-        description.setInt (kAudioAggregateDeviceIsPrivateKey, ! JUCE_COREAUDIO_LOGGING_ENABLED);
+        description.setInt (kAudioAggregateDeviceIsPrivateKey, ! JUCE_INTERNAL_COREAUDIO_PUBLIC_AGGREGATE_DEVICE);
         description.setArray (kAudioAggregateDeviceSubDeviceListKey, subDevices);
 
         return description;
@@ -2516,6 +2538,9 @@ public:
     };
 };
 
-#undef JUCE_COREAUDIOLOG
+#undef JUCE_COREAUDIO_LOG
+#undef JUCE_COREAUDIO_LOG_PROPERTY
+#undef JUCE_INTERNAL_COREAUDIO_LOG_PROPERTIES
+#undef JUCE_INTERNAL_COREAUDIO_PUBLIC_AGGREGATE_DEVICE
 
 } // namespace juce
