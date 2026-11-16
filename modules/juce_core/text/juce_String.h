@@ -1165,6 +1165,7 @@ public:
         const auto rounded = std::round (number * factor) / factor;
 
         std::stringstream ss;
+        ss.imbue (std::locale::classic());
         ss << std::fixed << std::setprecision (std::max (shift, 0)) << rounded;
         return ss.str();
     }

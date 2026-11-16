@@ -460,8 +460,6 @@ namespace NumberToStringConverters
     {
         explicit StackArrayStream (char* d)
         {
-            static const std::locale classicLocale (std::locale::classic());
-            imbue (classicLocale);
             setp (d, d + charsNeededForDouble);
         }
 
@@ -469,6 +467,7 @@ namespace NumberToStringConverters
         {
             {
                 std::ostream o (this);
+                o.imbue (std::locale::classic());
 
                 if (numDecPlaces > 0)
                 {
@@ -3043,6 +3042,24 @@ public:
             expectEquals (serialiseDouble (4.567, 2), String ("4.57"));
             expectEquals (serialiseDouble (4.567, 3), String ("4.567"));
             expectEquals (serialiseDouble (4.567, 10), String ("4.567"));
+        }
+
+        beginTest ("Number formatting is independent of the global C++ locale");
+        {
+            if (const auto germanLocale = detail::tryToCreateScopedGlobalLocale ("de_DE.UTF-8"))
+            {
+                expectEquals (String (0.75), String ("0.75"));
+                expectEquals (String (1200.0, 1), String ("1200.0"));
+                expectEquals (String (1234567.5, 2, true), String ("1.23e+06"));
+                expectEquals (String (0.75).getDoubleValue(), 0.75);
+                expectEquals (String::toDecimalStringWithSignificantFigures (1234.5678, 6), String ("1234.57"));
+                expectEquals (serialiseDouble (0.75), String ("0.75"));
+                expectEquals (var (0.75).toString(), String ("0.75"));
+            }
+            else
+            {
+                logMessage ("The de_DE.UTF-8 locale is unavailable, skipping test");
+            }
         }
 
         beginTest ("Loops");
