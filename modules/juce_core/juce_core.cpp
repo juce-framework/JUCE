@@ -51,6 +51,7 @@
 #include <cctype>
 #include <cstdarg>
 #include <locale>
+#include <locale.h>
 #include <thread>
 
 #if ! (JUCE_ANDROID || JUCE_BSD)
@@ -179,6 +180,11 @@
 #include "streams/juce_MemoryOutputStream.cpp"
 #include "streams/juce_SubregionStream.cpp"
 #include "system/juce_SystemStats.cpp"
+
+#if JUCE_UNIT_TESTS
+ #include "detail/juce_ScopedGlobalLocale.h"
+#endif
+
 #include "text/juce_CharacterFunctions.cpp"
 #include "text/juce_Identifier.cpp"
 #include "text/juce_LocalisedStrings.cpp"
