@@ -48,8 +48,9 @@ public:
     void runTest() override
     {
         using namespace lv2_shared;
+        using namespace lv2_host;
 
-        beginTest ("ChannelMapping for well-ordered stereo buses does no mapping");
+        testCase ("ChannelMapping for well-ordered stereo buses does no mapping", [&]
         {
             const AudioProcessor::BusesLayout host { { AudioChannelSet::stereo() }, { AudioChannelSet::stereo() } };
             const ParsedBuses client { { ParsedGroup { "a", { SinglePortInfo { 0, AudioChannelSet::left,  false },
@@ -65,9 +66,9 @@ public:
             expect (map.getChannelForPort (3) == 1);
 
             expect (map.getChannelForPort (4) == -1);
-        }
+        });
 
-        beginTest ("ChannelMapping for layout with backwards ports is converted to JUCE order");
+        testCase ("ChannelMapping for layout with backwards ports is converted to JUCE order", [&]
         {
             const AudioProcessor::BusesLayout host { { AudioChannelSet::stereo() }, { AudioChannelSet::stereo() } };
             const ParsedBuses client { { ParsedGroup { "a", { SinglePortInfo { 0, AudioChannelSet::right, false },
@@ -83,9 +84,9 @@ public:
             expect (map.getChannelForPort (3) == 0);
 
             expect (map.getChannelForPort (4) == -1);
-        }
+        });
 
-        beginTest ("ChannelMapping for layout with multiple buses works as expected");
+        testCase ("ChannelMapping for layout with multiple buses works as expected", [&]
         {
             const AudioProcessor::BusesLayout host { { AudioChannelSet::create5point1(), AudioChannelSet::mono() },
                                                      { AudioChannelSet::mono(), AudioChannelSet::createLCRS(), AudioChannelSet::stereo() } };
@@ -122,9 +123,9 @@ public:
             expect (map.getChannelForPort (13) ==  6);
 
             expect (map.getChannelForPort (14) == -1);
-        }
+        });
 
-        beginTest ("Optional client buses may correspond to a disabled host bus");
+        testCase ("Optional client buses may correspond to a disabled host bus", [&]
         {
             const ParsedBuses client { { ParsedGroup { "a", { SinglePortInfo {  0, AudioChannelSet::right,         true },
                                                               SinglePortInfo {  1, AudioChannelSet::left,          true },
@@ -184,9 +185,9 @@ public:
             expect (mapB.getChannelForPort (13) ==  1);
 
             expect (mapB.getChannelForPort (14) == -1);
-        }
+        });
 
-        beginTest ("A plugin with only grouped ports will have the same number of buses as groups");
+        testCase ("A plugin with only grouped ports will have the same number of buses as groups", [&]
         {
             const auto parsed = findStableBusOrder ("foo",
                                                     { { "sidechain", { SinglePortInfo { 0, AudioChannelSet::left,   false },
@@ -200,9 +201,9 @@ public:
 
             expect (parsed[1].uid == "sidechain");
             expect (parsed[1].info.size() == 2);
-        }
+        });
 
-        beginTest ("A plugin with grouped and ungrouped ports will add a bus for each ungrouped port");
+        testCase ("A plugin with grouped and ungrouped ports will add a bus for each ungrouped port", [&]
         {
             const auto parsed = findStableBusOrder ("foo",
                                                     { { "sidechain", { SinglePortInfo { 0, AudioChannelSet::left,   false },
@@ -227,9 +228,9 @@ public:
 
             expect (parsed[4].uid == "");
             expect (parsed[4].info.size() == 1);
-        }
+        });
 
-        beginTest ("A plugin with only ungrouped, required ports will have a single bus");
+        testCase ("A plugin with only ungrouped, required ports will have a single bus", [&]
         {
             const auto parsed = findStableBusOrder ("foo",
                                                     {},
@@ -242,9 +243,9 @@ public:
                                                                  SinglePortInfo { 1, AudioChannelSet::rightSurround, false },
                                                                  SinglePortInfo { 2, AudioChannelSet::left,          false },
                                                                  SinglePortInfo { 3, AudioChannelSet::right,         false } } } });
-        }
+        });
 
-        beginTest ("A plugin with only ungrouped, optional ports will have a bus per port");
+        testCase ("A plugin with only ungrouped, optional ports will have a bus per port", [&]
         {
             const auto parsed = findStableBusOrder ("foo",
                                                     {},
@@ -257,9 +258,9 @@ public:
                                                          { "", { SinglePortInfo { 1, AudioChannelSet::rightSurround, true } } },
                                                          { "", { SinglePortInfo { 2, AudioChannelSet::left,          true } } },
                                                          { "", { SinglePortInfo { 3, AudioChannelSet::right,         true } } } });
-        }
+        });
 
-        beginTest ("A plugin with a mix of required and optional ports will have the required ports grouped together on a single bus");
+        testCase ("A plugin with a mix of required and optional ports will have the required ports grouped together on a single bus", [&]
         {
             const auto parsed = findStableBusOrder ("foo",
                                                     {},
@@ -272,9 +273,9 @@ public:
                                                                  SinglePortInfo { 3, AudioChannelSet::right,         false } } },
                                                          { "", { SinglePortInfo { 0, AudioChannelSet::leftSurround,  true } } },
                                                          { "", { SinglePortInfo { 2, AudioChannelSet::left,          true } } } });
-        }
+        });
 
-        beginTest ("SequenceIterator stops at an event that extends past the end of the sequence");
+        testCase ("SequenceIterator stops at an event that extends past the end of the sequence", [&]
         {
             struct Event
             {
@@ -307,9 +308,9 @@ public:
             expectEquals (countEvents (fullSize - 1, dataSize), 1);
             expectEquals (countEvents (fullSize - dataSize - 1, 0), 1);
             expectEquals (countEvents ((uint32_t) sizeof (LV2_Atom_Sequence_Body), 0), 0);
-        }
+        });
 
-        beginTest ("arePropertiesWithinObject rejects a property that extends past the end of the object");
+        testCase ("arePropertiesWithinObject rejects a property that extends past the end of the object", [&]
         {
             struct Property
             {
@@ -349,7 +350,205 @@ public:
             expect (! isValid (fullSize - 1, valueCapacity));
             expect (! isValid (fullSize - valueCapacity - 1, 0));
             expect (! isValid (fullSize, wrappingValueSize));
-        }
+        });
+
+        testCase ("All scheduled work is completed before teardown or changing realtime mode", [&]
+        {
+            struct PluginData
+            {
+                LV2_Worker_Status work (LV2_Worker_Respond_Function respond, LV2_Worker_Respond_Handle target, uint32 size, const void* data)
+                {
+                    if (workImpl != nullptr)
+                        return workImpl (respond, target, size, data);
+
+                    return LV2_WORKER_SUCCESS;
+                }
+
+                LV2_Worker_Status workResponse (uint32 size, const void* data)
+                {
+                    if (workResponseImpl != nullptr)
+                        return workResponseImpl (size, data);
+
+                    return LV2_WORKER_SUCCESS;
+                }
+
+                LV2_Worker_Status endRun()
+                {
+                    if (endRunImpl != nullptr)
+                        return endRunImpl();
+
+                    return LV2_WORKER_SUCCESS;
+                }
+
+                std::function<LV2_Worker_Status (LV2_Worker_Respond_Function, LV2_Worker_Respond_Handle, uint32, const void*)> workImpl;
+                std::function<LV2_Worker_Status (uint32, const void*)> workResponseImpl;
+                std::function<LV2_Worker_Status()> endRunImpl;
+
+                static LV2_Worker_Status work (LV2_Handle x,
+                                               LV2_Worker_Respond_Function respond,
+                                               LV2_Worker_Respond_Handle target,
+                                               uint32_t size,
+                                               const void* data)
+                {
+                    return static_cast<PluginData*> (x)->work (respond, target, size, data);
+                }
+
+                static LV2_Worker_Status workResponse (LV2_Handle x, uint32_t size, const void* data)
+                {
+                    return static_cast<PluginData*> (x)->workResponse (size, data);
+                }
+
+                static LV2_Worker_Status endRun (LV2_Handle x)
+                {
+                    return static_cast<PluginData*> (x)->endRun();
+                }
+
+                LV2_Worker_Interface worker { work, workResponse, endRun };
+            };
+
+            struct MockWorkSubmitter
+            {
+                std::unique_ptr<PluginData> pluginData = std::make_unique<PluginData>();
+                WorkScheduler scheduler { pluginData.get(), &pluginData->worker };
+
+                LV2_Worker_Status schedule (uint32_t size, const void* data)
+                {
+                    return scheduler.scheduleWork (size, data);
+                }
+            };
+
+            std::mutex mutex;
+            std::map<MockWorkSubmitter*, int> workDone;
+            int numResponses = 0, numEndRuns = 0;
+            int* workDoneForC = nullptr;
+
+            MockWorkSubmitter a, b;
+
+            {
+                MockWorkSubmitter c;
+
+                for (auto* mock : { &a, &b, &c })
+                {
+                    mock->pluginData->workImpl = [&mutex, &workDone, mock] (auto respond, auto target, auto, const auto* data)
+                    {
+                        {
+                            const std::scoped_lock lock { mutex };
+                            ++workDone[mock];
+                        }
+
+                        const auto millis = *unalignedPointerCast<const uint32_t*> (data);
+                        std::this_thread::sleep_for (std::chrono::milliseconds (millis));
+                        return respond (target, 0, nullptr);
+                    };
+
+                    mock->pluginData->workResponseImpl = [&] (auto, const auto*)
+                    {
+                        numResponses += 1;
+                        return LV2_WORKER_SUCCESS;
+                    };
+
+                    mock->pluginData->endRunImpl = [&]
+                    {
+                        ++numEndRuns;
+                        return LV2_WORKER_SUCCESS;
+                    };
+                }
+
+                std::ignore = std::async (std::launch::async, [&]
+                {
+                    uint32_t millis = 50;
+                    a.schedule (sizeof (millis), &millis);
+
+                    millis = 100;
+                    b.schedule (sizeof (millis), &millis);
+
+                    millis = 50;
+                    c.schedule (sizeof (millis), &millis);
+                });
+
+                c.scheduler.setNonRealtime (true);
+
+                {
+                    const std::scoped_lock lock { mutex };
+                    workDoneForC = &workDone[&c];
+                    expect (*workDoneForC == 1);
+                }
+
+                expect (numResponses == 0);
+                expect (numEndRuns == 0);
+
+                bool calledOnThisThread = false;
+
+                c.pluginData->workImpl = [&calledOnThisThread, tid = std::this_thread::get_id()] (auto respond, auto target, auto, const auto*)
+                {
+                    calledOnThisThread = std::this_thread::get_id() == tid;
+                    return respond (target, 0, nullptr);
+                };
+
+                c.schedule (0, nullptr);
+
+                expect (calledOnThisThread);
+
+                c.pluginData->workImpl = [&mutex, &workDone, &c] (auto respond, auto target, auto, const auto*)
+                {
+                    std::this_thread::sleep_for (std::chrono::milliseconds (100));
+
+                    {
+                        const std::scoped_lock lock { mutex };
+                        ++workDone[&c];
+                    }
+
+                    return respond (target, 0, nullptr);
+                };
+
+                c.scheduler.setNonRealtime (false);
+                c.schedule (0, nullptr);
+            }
+
+            {
+                const std::scoped_lock lock { mutex };
+                expect (*workDoneForC == 2);
+            }
+            expect (numResponses == 0);
+            expect (numEndRuns == 0);
+
+            std::ignore = std::async (std::launch::async, [&]
+            {
+                a.scheduler.processResponses();
+            });
+
+            {
+                const std::scoped_lock lock { mutex };
+                expect (*workDoneForC == 2);
+            }
+            expect (numResponses == 1);
+            expect (numEndRuns == 1);
+
+            std::ignore = std::async (std::launch::async, [&]
+            {
+                b.scheduler.processResponses();
+            });
+
+            {
+                const std::scoped_lock lock { mutex };
+                expect (*workDoneForC == 2);
+            }
+            expect (numResponses == 2);
+            expect (numEndRuns == 2);
+
+            std::ignore = std::async (std::launch::async, [&]
+            {
+                a.scheduler.processResponses();
+                b.scheduler.processResponses();
+            });
+
+            {
+                const std::scoped_lock lock { mutex };
+                expect (*workDoneForC == 2);
+            }
+            expect (numResponses == 2);
+            expect (numEndRuns == 4, "end_run is called after processing responses, even if there are no new responses");
+        });
     }
 };
 

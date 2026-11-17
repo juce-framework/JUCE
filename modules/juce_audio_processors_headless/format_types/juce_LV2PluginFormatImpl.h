@@ -775,7 +775,7 @@ struct Features
     explicit Features (std::vector<LV2_Feature>&& f)
         : features (std::move (f)) {}
 
-    static std::vector<String> getUris (const std::vector<LV2_Feature>& features)
+    static std::vector<String> getUris (const Span<const LV2_Feature> features)
     {
         std::vector<String> result;
         result.reserve (features.size());
@@ -868,78 +868,6 @@ private:
 
 enum class Realtime { no, yes };
 
-// Must be trivial!
-struct WorkResponder
-{
-    static WorkResponder getDefault() { return { nullptr, nullptr }; }
-
-    LV2_Worker_Status processResponse (uint32_t size, const void* data) const
-    {
-        return worker->work_response (handle, size, data);
-    }
-
-    bool isValid() const { return handle != nullptr && worker != nullptr; }
-
-    LV2_Handle handle;
-    const LV2_Worker_Interface* worker;
-};
-
-struct WorkerResponseListener
-{
-    virtual ~WorkerResponseListener() = default;
-    virtual LV2_Worker_Status responseGenerated (WorkResponder, uint32_t, const void*) = 0;
-};
-
-struct RespondHandle
-{
-    LV2_Worker_Status respond (uint32_t size, const void* data) const
-    {
-        if (realtime == Realtime::yes)
-            return listener.responseGenerated (responder, size, data);
-
-        return responder.processResponse (size, data);
-    }
-
-    static LV2_Worker_Status respond (LV2_Worker_Respond_Handle handle,
-                                      uint32_t size,
-                                      const void* data)
-    {
-        return static_cast<const RespondHandle*> (handle)->respond (size, data);
-    }
-
-    WorkResponder responder;
-    WorkerResponseListener& listener;
-    Realtime realtime;
-};
-
-// Must be trivial!
-struct WorkSubmitter
-{
-    static WorkSubmitter getDefault() { return { nullptr, nullptr, nullptr, nullptr }; }
-
-    LV2_Worker_Status doWork (Realtime realtime, uint32_t size, const void* data) const
-    {
-        // The Worker spec says that the host "MUST NOT make concurrent calls to [work] from
-        // several threads".
-        // Taking the work mutex here ensures that only one piece of work is done at a time.
-        // If we didn't take the work mutex, there would be a danger of work happening
-        // simultaneously on the worker thread and the render thread when switching between
-        // realtime/offline modes (in realtime mode, work happens on the worker thread; in
-        // offline mode, work happens immediately on the render/audio thread).
-        const ScopedLock lock (*workMutex);
-
-        RespondHandle respondHandle { WorkResponder { handle, worker }, *listener, realtime };
-        return worker->work (handle, RespondHandle::respond, &respondHandle, size, data);
-    }
-
-    bool isValid() const { return handle != nullptr && worker != nullptr && listener != nullptr && workMutex != nullptr; }
-
-    LV2_Handle handle;
-    const LV2_Worker_Interface* worker;
-    WorkerResponseListener* listener;
-    CriticalSection* workMutex;
-};
-
 template <typename Trivial>
 static auto toChars (Trivial value)
 {
@@ -994,7 +922,7 @@ public:
         if (static_cast<size_t> (numReady) < sizeof (Header))
         {
             jassert (numReady == 0);
-            return Context::getDefault();
+            return {};
         }
 
         std::array<char, sizeof (Header)> headerBuffer;
@@ -1037,171 +965,130 @@ private:
     JUCE_LEAK_DETECTOR (WorkQueue)
 };
 
-/*
-    Keeps track of active plugin instances, so that we can avoid sending work
-    messages to dead plugins.
-*/
-class HandleRegistry
+class WorkScheduler
 {
 public:
-    void insert (LV2_Handle handle)
+    WorkScheduler (LV2_Handle handleIn, const LV2_Worker_Interface* workerInterfaceIn)
+        : handle (handleIn), workerInterface (workerInterfaceIn)
     {
-        const SpinLock::ScopedLockType lock (mutex);
-        handles.insert (handle);
-    }
-
-    void erase (LV2_Handle handle)
-    {
-        const SpinLock::ScopedLockType lock (mutex);
-        handles.erase (handle);
-    }
-
-    template <typename Fn>
-    LV2_Worker_Status ifContains (LV2_Handle handle, Fn&& callback)
-    {
-        const SpinLock::ScopedLockType lock (mutex);
-
-        if (handles.find (handle) != handles.cend())
-            return callback();
-
-        return LV2_WORKER_ERR_UNKNOWN;
-    }
-
-private:
-    std::set<LV2_Handle> handles;
-    SpinLock mutex;
-
-    JUCE_LEAK_DETECTOR (HandleRegistry)
-};
-
-/*
-    Implements an LV2 Worker, allowing work to be scheduled in realtime
-    by the plugin instance.
-
-    IMPORTANT this will die pretty hard if `getExtensionData (LV2_WORKER__interface)`
-    returns garbage, so make sure to check that the plugin `hasExtensionData` before
-    constructing one of these!
-*/
-class SharedThreadedWorker final : public WorkerResponseListener
-{
-public:
-    ~SharedThreadedWorker() noexcept override
-    {
-        shouldExit = true;
-        thread.join();
-    }
-
-    LV2_Worker_Status schedule (WorkSubmitter submitter,
-                                uint32_t size,
-                                const void* data)
-    {
-        return registry.ifContains (submitter.handle, [&]
-        {
-            return incoming.push (submitter, size, data);
-        });
-    }
-
-    LV2_Worker_Status responseGenerated (WorkResponder responder,
-                                         uint32_t size,
-                                         const void* data) override
-    {
-        return registry.ifContains (responder.handle, [&]
-        {
-            return outgoing.push (responder, size, data);
-        });
+        thread.emplace();
     }
 
     void processResponses()
     {
         for (;;)
         {
-            auto workerResponder = outgoing.pop (message);
+            const auto* outgoingWorker = outgoing.pop (message);
 
-            if (! message.empty() && workerResponder.isValid())
-                workerResponder.processResponse (static_cast<uint32_t> (message.size()), message.data());
+            if (outgoingWorker != nullptr)
+                outgoingWorker->work_response (handle, static_cast<uint32_t> (message.size()), message.data());
             else
                 break;
         }
+
+        if (workerInterface != nullptr)
+            if (auto* endRun = workerInterface->end_run)
+                endRun (handle);
     }
 
-    void registerHandle   (LV2_Handle handle) { registry.insert (handle); }
-    void deregisterHandle (LV2_Handle handle) { registry.erase  (handle); }
-
-private:
-    static constexpr auto queueSize = 8192;
-    std::atomic<bool> shouldExit { false };
-    WorkQueue<WorkSubmitter> incoming { queueSize };
-    WorkQueue<WorkResponder> outgoing { queueSize };
-    std::vector<char> message = std::vector<char> (queueSize);
-    std::thread thread { [this]
+    void setNonRealtime (bool nonRealtime)
     {
-        std::vector<char> buffer (queueSize);
+        const SpinLock::ScopedLockType lock { threadMutex };
 
-        while (! shouldExit)
-        {
-            const auto submitter = incoming.pop (buffer);
+        if (nonRealtime != thread.has_value())
+            return;
 
-            if (! buffer.empty() && submitter.isValid())
-                submitter.doWork (Realtime::yes, (uint32_t) buffer.size(), buffer.data());
-            else
-                std::this_thread::sleep_for (std::chrono::milliseconds (1));
-        }
-    } };
-    HandleRegistry registry;
+        if (nonRealtime)
+            thread.reset();
+        else
+            thread.emplace();
+    }
 
-    JUCE_LEAK_DETECTOR (SharedThreadedWorker)
-};
-
-struct HandleHolder
-{
-    virtual ~HandleHolder() = default;
-    virtual LV2_Handle getHandle() const = 0;
-    virtual const LV2_Worker_Interface* getWorkerInterface() const = 0;
-};
-
-class WorkScheduler
-{
-public:
-    explicit WorkScheduler (HandleHolder& handleHolderIn)
-        : handleHolder (handleHolderIn) {}
-
-    void processResponses() { workerThread->processResponses(); }
-
-    LV2_Worker_Schedule& getWorkerSchedule() { return schedule; }
-
-    void setNonRealtime (bool nonRealtime) { realtime = ! nonRealtime; }
-
-    void registerHandle   (LV2_Handle handle) { workerThread->registerHandle   (handle); }
-    void deregisterHandle (LV2_Handle handle) { workerThread->deregisterHandle (handle); }
-
-private:
     LV2_Worker_Status scheduleWork (uint32_t size, const void* data)
     {
-        WorkSubmitter submitter { handleHolder.getHandle(),
-                                  handleHolder.getWorkerInterface(),
-                                  workerThread,
-                                  &workMutex };
+        // A misbehaving plugin might schedule work without providing a worker interface, or
+        // while it is still being instantiated.
+        if (! canDoWork())
+            return LV2_WORKER_ERR_UNKNOWN;
 
-        // If we're in realtime mode, the work should go onto a background thread,
-        // and we'll process it later.
-        // If we're offline, we can just do the work immediately, without worrying about
-        // drop-outs
-        return realtime ? workerThread->schedule (submitter, size, data)
-                        : submitter.doWork (Realtime::no, size, data);
+        // AudioProcessor docs don't specify whether the host can toggle setNonRealtime while audio
+        // is processing, so we assume this could happen.
+        // Toggling offline rendering may block the realtime thread, but this is unlikely to be a
+        // problem in practice since the audio thread will be entering or leaving a non-realtime
+        // state at this point anyway.
+        const SpinLock::ScopedLockType lock { threadMutex };
+
+        if (thread.has_value())
+            return thread->incoming.push (this, size, data);
+
+        return doWork (size, data);
     }
 
-    static LV2_Worker_Status scheduleWork (LV2_Worker_Schedule_Handle handle,
-                                           uint32_t size,
-                                           const void* data)
+private:
+    LV2_Worker_Status doWork (uint32_t size, const void* data)
     {
-        return static_cast<WorkScheduler*> (handle)->scheduleWork (size, data);
+
+        const auto respond = [] (LV2_Worker_Respond_Handle h, uint32_t responseSize, const void* responseData) -> LV2_Worker_Status
+        {
+            if (auto* self = static_cast<WorkScheduler*> (h))
+                return self->responseGenerated (responseSize, responseData);
+
+            return LV2_WORKER_ERR_UNKNOWN;
+        };
+
+        const ScopedLock lock (workMutex);
+
+        return workerInterface->work (handle, respond, this, size, data);
     }
 
-    SharedResourcePointer<SharedThreadedWorker> workerThread;
-    HandleHolder& handleHolder;
-    LV2_Worker_Schedule schedule { this, scheduleWork };
+    LV2_Worker_Status responseGenerated (uint32_t size, const void* data)
+    {
+        return outgoing.push (workerInterface, size, data);
+    }
+
+    bool canDoWork() const
+    {
+        return handle != nullptr && workerInterface != nullptr && workerInterface->work != nullptr;
+    }
+
+    static constexpr auto queueSize = 8192;
+
     CriticalSection workMutex;
-    bool realtime = true;
+    LV2_Handle handle{};
+    const LV2_Worker_Interface* workerInterface{};
+    std::vector<char> message = std::vector<char> (queueSize);
+    WorkQueue<const LV2_Worker_Interface*> outgoing { (int) message.size() };
+
+    struct Thread
+    {
+        ~Thread()
+        {
+            shouldExit = true;
+            thread.join();
+        }
+
+        WorkQueue<WorkScheduler*> incoming { queueSize };
+        std::atomic<bool> shouldExit { false };
+        std::thread thread { [this]
+        {
+            std::vector<char> buffer (8192);
+
+            for (;;)
+            {
+                const auto exiting = shouldExit.load();
+
+                if (auto* submitter = incoming.pop (buffer))
+                    submitter->doWork ((uint32_t) buffer.size(), buffer.data());
+                else if (! exiting)
+                    std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                else
+                    break;
+            }
+        } };
+    };
+
+    SpinLock threadMutex;
+    std::optional<Thread> thread;
 
     JUCE_LEAK_DETECTOR (WorkScheduler)
 };
@@ -1238,23 +1125,19 @@ private:
 class FeaturesData
 {
 public:
-    FeaturesData (HandleHolder& handleHolder,
-                  FeaturesDataListener& l,
+    FeaturesData (FeaturesDataListener& l,
                   int32_t maxBlockSizeIn,
                   int32_t sequenceSizeIn,
                   const UsefulUrids* u)
         : urids (u),
           resize (l),
           maxBlockSize (maxBlockSizeIn),
-          sequenceSize (sequenceSizeIn),
-          workScheduler (handleHolder)
+          sequenceSize (sequenceSizeIn)
     {}
 
     LV2_Options_Option* getOptions() noexcept { return options.data(); }
 
     int32_t getMaxBlockSize() const noexcept { return maxBlockSize; }
-
-    void setNonRealtime (bool newValue) { realtime = ! newValue; }
 
     const LV2_Feature* const* getFeatureArray() const noexcept { return features.pointers.data(); }
 
@@ -1263,10 +1146,10 @@ public:
         return Features::getUris (makeFeatures ({}, {}, {}, {}, {}, {}));
     }
 
-    void processResponses() { workScheduler.processResponses(); }
-
-    void registerHandle   (LV2_Handle handle) { workScheduler.registerHandle   (handle); }
-    void deregisterHandle (LV2_Handle handle) { workScheduler.deregisterHandle (handle); }
+    void setWorkScheduler (WorkScheduler* x)
+    {
+        workScheduler = x;
+    }
 
 private:
     static std::vector<LV2_Feature> makeFeatures (LV2_URID_Map* map,
@@ -1289,6 +1172,19 @@ private:
                  LV2_Feature { LV2_RESIZE_PORT__resize,             resize } };
     }
 
+    LV2_Worker_Status scheduleWorkImpl (uint32_t size, const void* data)
+    {
+        if (workScheduler != nullptr)
+            return workScheduler->scheduleWork (size, data);
+
+        return LV2_WORKER_ERR_UNKNOWN;
+    }
+
+    static LV2_Worker_Status scheduleWork (LV2_Worker_Schedule_Handle handle, uint32_t size, const void* data)
+    {
+        return static_cast<FeaturesData*> (handle)->scheduleWorkImpl (size, data);
+    }
+
     LV2_Options_Option makeOption (const char* uid, const int32_t* ptr)
     {
         return { LV2_OPTIONS_INSTANCE,
@@ -1299,6 +1195,7 @@ private:
                  ptr };
     }
 
+    WorkScheduler* workScheduler = nullptr;
     const UsefulUrids* urids;
     Resize resize;
     Log log { urids };
@@ -1313,18 +1210,15 @@ private:
         { LV2_OPTIONS_INSTANCE, 0, 0, 0, 0, nullptr }, // The final entry must be nulled out
     };
 
-    WorkScheduler workScheduler;
-
     LV2_URID_Map        map       = urids->symap.getMapFeature();
     LV2_URID_Unmap      unmap     = urids->symap.getUnmapFeature();
+    LV2_Worker_Schedule schedule { this, scheduleWork };
     Features features { makeFeatures (&map,
                                       &unmap,
                                       options.data(),
-                                      &workScheduler.getWorkerSchedule(),
+                                      &schedule,
                                       &resize.getFeature(),
                                       log.getLogFeature()) };
-
-    bool realtime = true;
 
     JUCE_LEAK_DETECTOR (FeaturesData)
 };
@@ -1976,8 +1870,7 @@ private:
     std::vector<AtomPort> atomPorts;
 };
 
-class InstanceWithSupports final : private FeaturesDataListener,
-                                   private HandleHolder
+class InstanceWithSupports final : private FeaturesDataListener
 {
 public:
     InstanceWithSupports (World& world,
@@ -1988,7 +1881,7 @@ public:
                           double sampleRate)
         : symap (std::move (symapIn)),
           ports (std::move (portsIn)),
-          features (*this, *this, initialBufferSize, lv2_host::Ports::sequenceSize, &urids),
+          features (*this, initialBufferSize, lv2_host::Ports::sequenceSize, &urids),
           instance (plugin, sampleRate, features.getFeatureArray()),
           workerInterface (instance.getExtensionData<LV2_Worker_Interface> (world.newUri (LV2_WORKER__interface)))
     {
@@ -2007,13 +1900,12 @@ public:
         for (auto& port : ports.getAudioPorts())
             instance.connectPort (port.header.index, nullptr);
 
-        features.registerHandle (instance.getHandle());
+        features.setWorkScheduler (scheduler.get());
     }
 
     ~InstanceWithSupports() override
     {
-        if (instance != nullptr)
-            features.deregisterHandle (instance.getHandle());
+        features.setWorkScheduler (nullptr);
     }
 
     std::unique_ptr<SymbolMap> symap;
@@ -2023,12 +1915,30 @@ public:
     Instance instance;
     Messages<MessageHeader, RealtimeReadTrait> uiToProcessor;
 
-private:
-    LV2_Handle handle = instance == nullptr ? nullptr : instance.getHandle();
-    OptionalExtension<LV2_Worker_Interface> workerInterface;
+    void setNonRealtime (bool x)
+    {
+        if (scheduler != nullptr)
+            scheduler->setNonRealtime (x);
+    }
 
-    LV2_Handle getHandle() const override { return handle; }
-    const LV2_Worker_Interface* getWorkerInterface() const override { return workerInterface.valid ? &workerInterface.extension : nullptr; }
+    void processResponses()
+    {
+        if (scheduler != nullptr)
+            scheduler->processResponses();
+    }
+
+private:
+    OptionalExtension<LV2_Worker_Interface> workerInterface;
+    std::unique_ptr<WorkScheduler> scheduler = std::invoke ([&]() -> std::unique_ptr<WorkScheduler>
+    {
+        if (instance == nullptr)
+            return {};
+
+        if (! workerInterface.valid)
+            return {};
+
+        return std::make_unique<WorkScheduler> (instance.getHandle(), &workerInterface.extension);
+    });
 
     LV2_Resize_Port_Status resizeCallback (uint32_t index, size_t size) override
     {
@@ -3562,8 +3472,11 @@ public:
     {
         JUCE_ASSERT_MESSAGE_THREAD;
 
+        if (newValue == isNonRealtime())
+            return;
+
         AudioPluginInstance::setNonRealtime (newValue);
-        instance->features.setNonRealtime (newValue);
+        instance->setNonRealtime (newValue);
     }
 
     bool isBusesLayoutSupported (const BusesLayout& layout) const override
@@ -3676,7 +3589,7 @@ private:
         preparePortsForRun (audio, midi);
 
         instance->instance.run (static_cast<uint32_t> (audio.getNumSamples()));
-        instance->features.processResponses();
+        instance->processResponses();
 
         processPortsAfterRun (midi);
     }
