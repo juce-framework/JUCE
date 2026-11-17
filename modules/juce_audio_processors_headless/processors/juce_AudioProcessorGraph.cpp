@@ -55,19 +55,16 @@ namespace juce
 {
 
 /*  Provides a comparison function for various types that have an associated NodeID,
-    for use with equal_range, lower_bound etc.
+    for use with lower_bound etc.
 */
 class ImplicitNode
 {
 public:
-    using Node           = AudioProcessorGraph::Node;
-    using NodeID         = AudioProcessorGraph::NodeID;
-    using NodeAndChannel = AudioProcessorGraph::NodeAndChannel;
+    using Node   = AudioProcessorGraph::Node;
+    using NodeID = AudioProcessorGraph::NodeID;
 
     ImplicitNode (NodeID x) : node (x) {}
-    ImplicitNode (NodeAndChannel x) : ImplicitNode (x.nodeID) {}
     ImplicitNode (const Node* x) : ImplicitNode (x->nodeID) {}
-    ImplicitNode (const std::pair<const NodeAndChannel, std::set<NodeAndChannel>>& x) : ImplicitNode (x.first) {}
 
     /*  This is the comparison function. */
     static bool compare (ImplicitNode a, ImplicitNode b) { return a.node < b.node; }
@@ -149,9 +146,11 @@ public:
     using NodeAndChannel = AudioProcessorGraph::NodeAndChannel;
 
 private:
-    static auto equalRange (const std::set<NodeAndChannel>& pins, const NodeID node)
+    template <typename Container>
+    static auto equalRange (const Container& container, const NodeID node)
     {
-        return std::equal_range (pins.cbegin(), pins.cend(), node, ImplicitNode::compare);
+        return std::pair { container.lower_bound ({ node, std::numeric_limits<int>::min() }),
+                           container.upper_bound ({ node, std::numeric_limits<int>::max() }) };
     }
 
     using Map = std::map<NodeAndChannel, std::set<NodeAndChannel>>;
@@ -299,18 +298,12 @@ public:
     public:
         explicit DestinationsForSources (Map m) : map (std::move (m)) {}
 
-        bool isSourceConnectedToDestinationNodeIgnoringChannel (const NodeAndChannel& source, NodeID dest, int channel) const
+        const std::set<NodeAndChannel>* getDestinationsForSource (const NodeAndChannel& source) const
         {
             if (const auto destIter = map.find (source); destIter != map.cend())
-            {
-                const auto [begin, end] = equalRange (destIter->second, dest);
-                return std::any_of (begin, end, [&] (const NodeAndChannel& nodeAndChannel)
-                {
-                    return nodeAndChannel != NodeAndChannel { dest, channel };
-                });
-            }
+                return &destIter->second;
 
-            return false;
+            return nullptr;
         }
 
     private:
@@ -371,7 +364,7 @@ private:
 
     std::pair<Map::const_iterator, Map::const_iterator> getMatchingDestinations (NodeID destID) const
     {
-        return std::equal_range (sourcesForDestination.cbegin(), sourcesForDestination.cend(), destID, ImplicitNode::compare);
+        return equalRange (sourcesForDestination, destID);
     }
 
     Map sourcesForDestination;
@@ -1057,6 +1050,7 @@ public:
 private:
     //==============================================================================
     const Array<Node*> orderedNodes;
+    const std::unordered_map<uint32, int> stepIndexForNodeID = createStepIndexForNodeID (orderedNodes);
 
     struct AssignedBuffer
     {
@@ -1124,6 +1118,17 @@ private:
                 getAllParentsOfNode (parentNode, parents, otherParents, c);
             }
         }
+    }
+
+    static std::unordered_map<uint32, int> createStepIndexForNodeID (const Array<Node*>& nodes)
+    {
+        std::unordered_map<uint32, int> result;
+        result.reserve ((size_t) nodes.size());
+
+        for (const auto [i, node] : enumerate (nodes, int{}))
+            result.emplace (node->nodeID.uid, i);
+
+        return result;
     }
 
     Array<Node*> createOrderedNodeList (const Nodes& n, const Connections& c)
@@ -1509,16 +1514,23 @@ private:
         if (orderedNodes.size() <= stepIndexToSearchFrom)
             return false;
 
-        if (c.isSourceConnectedToDestinationNodeIgnoringChannel (output,
-                                                                 orderedNodes.getUnchecked (stepIndexToSearchFrom)->nodeID,
-                                                                 inputChannelOfIndexToIgnore))
-        {
-            return true;
-        }
+        const auto* destinations = c.getDestinationsForSource (output);
 
-        return std::any_of (orderedNodes.begin() + stepIndexToSearchFrom + 1, orderedNodes.end(), [&] (const auto* node)
+        if (destinations == nullptr)
+            return false;
+
+        return std::any_of (destinations->begin(), destinations->end(), [&] (const NodeAndChannel& destination)
         {
-            return c.isSourceConnectedToDestinationNodeIgnoringChannel (output, node->nodeID, -1);
+            const auto iter = stepIndexForNodeID.find (destination.nodeID.uid);
+
+            if (iter == stepIndexForNodeID.end())
+                return false;
+
+            const auto destinationStepIndex = iter->second;
+
+            return stepIndexToSearchFrom < destinationStepIndex
+                   || (stepIndexToSearchFrom == destinationStepIndex
+                       && destination.channelIndex != inputChannelOfIndexToIgnore);
         });
     }
 
