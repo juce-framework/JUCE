@@ -391,30 +391,6 @@ SeparatorStrings getSeparators<CharPointer_UTF32>()
     return prefixWithAsciiSeparators<CharPointer_UTF32> (terminalCharPtrs);
 }
 
-template <typename TestFunction>
-void withAllPrefixesAndSuffixes (const std::vector<MemoryBlock>& prefixes,
-                                 const std::vector<MemoryBlock>& suffixes,
-                                 const std::vector<MemoryBlock>& testValues,
-                                 TestFunction&& test)
-{
-    for (const auto& prefix : prefixes)
-    {
-        for (const auto& testValue : testValues)
-        {
-            MemoryBlock testBlock = prefix;
-            testBlock.append (testValue.getData(), testValue.getSize());
-
-            for (const auto& suffix : suffixes)
-            {
-                MemoryBlock data = testBlock;
-                data.append (suffix.getData(), suffix.getSize());
-
-                test (data, suffix);
-            }
-        }
-    }
-}
-
 template <typename CharPointerType>
 class CharacterFunctionsTests final : public UnitTest
 {
@@ -427,169 +403,290 @@ public:
 
     void runTest() override
     {
-        beginTest ("readDoubleValue");
+        static constexpr auto inf = std::numeric_limits<double>::infinity();
+        static constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
 
-        const std::pair<const char*, double> trials[] =
+        const auto asciiToMemoryBlock = [] (const std::string& ascii, bool removeNullTerminator)
         {
-            // Integers
-            CHARPTR_DOUBLE_PAIR_COMBOS (0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (3),
-            CHARPTR_DOUBLE_PAIR_COMBOS (4931),
-            CHARPTR_DOUBLE_PAIR_COMBOS (5000),
-            CHARPTR_DOUBLE_PAIR_COMBOS (9862097),
-
-            // Floating point numbers
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.),
-            CHARPTR_DOUBLE_PAIR_COMBOS (9.),
-            CHARPTR_DOUBLE_PAIR_COMBOS (7.000),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.2),
-            CHARPTR_DOUBLE_PAIR_COMBOS (.298630),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.118),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.9000),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.0000001),
-            CHARPTR_DOUBLE_PAIR_COMBOS (500.0000001),
-            CHARPTR_DOUBLE_PAIR_COMBOS (9862098.2398604),
-
-            // Exponents
-            CHARPTR_DOUBLE_PAIR_COMBOS (0e0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.e0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.00000e0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (.0e7),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0e-5),
-            CHARPTR_DOUBLE_PAIR_COMBOS (2E0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (4.E0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.2000000E0),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.2000000E6),
-            CHARPTR_DOUBLE_PAIR_COMBOS (.398e3),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10e10),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.4962e+2),
-            CHARPTR_DOUBLE_PAIR_COMBOS (3198693.0973e4),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10973097.2087E-4),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.3986e00006),
-            CHARPTR_DOUBLE_PAIR_COMBOS (2087.3087e+00006),
-            CHARPTR_DOUBLE_PAIR_COMBOS (6.0872e-00006),
-
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.7976931348623157e+308),
-            CHARPTR_DOUBLE_PAIR_COMBOS (2.2250738585072014e-308),
-
-            CHARPTR_DOUBLE_PAIR_COMBOS (17654321098765432.9),
-            CHARPTR_DOUBLE_PAIR_COMBOS (183456789012345678.9),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1934567890123456789.9),
-            CHARPTR_DOUBLE_PAIR_COMBOS (20345678901234567891.9),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752.000000),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752e3),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752e100),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752.000000e-5),
-            CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752.000005e-40),
-
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.23456789012345678901234567890),
-            CHARPTR_DOUBLE_PAIR_COMBOS (1.23456789012345678901234567890e-111),
-
-            // Leading zeros after the decimal point aren't significant
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.0000000000000000000001),
-            CHARPTR_DOUBLE_PAIR_COMBOS (0.000000000000000000000123456789012345678901234567890),
-
-            // Halfway between two doubles until the final digit, so it only rounds correctly if every digit is read
-            CHARPTR_DOUBLE_PAIR_COMBOS (9007199254740993.00000000000000000000000000000000001),
-        };
-
-        auto asciiToMemoryBlock = [] (const char* asciiPtr, bool removeNullTerminator)
-        {
-            auto block = memoryBlockFromCharPtr<CharPointer_ASCII> (asciiPtr);
+            auto block = memoryBlockFromCharPtr<CharPointer_ASCII> (ascii.c_str());
             return convert<CharPointer_ASCII, CharPointerType> (block, removeNullTerminator);
         };
 
         const auto separators = getSeparators<CharPointerType>();
 
-        for (const auto& trial : trials)
+        const auto expectSameDouble = [&] (double result, double expected)
         {
-            for (const auto& terminal : separators.terminals)
+            if (std::isnan (expected))
             {
-                MemoryBlock data { asciiToMemoryBlock (trial.first, true) };
-                data.append (terminal.getData(), terminal.getSize());
-
-                CharPointerType charPtr { (CharType*) data.getData() };
-                expectEquals (CharacterFunctions::readDoubleValue (charPtr), trial.second);
-                expect (*charPtr == *(CharPointerType ((CharType*) terminal.getData())));
+                expect (std::isnan (result));
+                return;
             }
-        }
 
-        auto asciiToMemoryBlocks = [&] (const std::vector<const char*>& asciiPtrs, bool removeNullTerminator)
-        {
-            std::vector<MemoryBlock> result;
-
-            for (auto* ptr : asciiPtrs)
-                result.push_back (asciiToMemoryBlock (ptr, removeNullTerminator));
-
-            return result;
+            expectEquals (result, expected);
+            expect (std::signbit (result) == std::signbit (expected));
         };
 
-        std::vector<const char*> prefixCharPtrs = { "" , "+", "-" };
-        const auto prefixes = asciiToMemoryBlocks (prefixCharPtrs, true);
-
+        const auto expectReads = [&] (std::initializer_list<std::pair<const char*, double>> trials)
         {
-            std::vector<const char*> nanCharPtrs = { "NaN", "nan", "NAN", "naN" };
-            auto nans = asciiToMemoryBlocks (nanCharPtrs, true);
-
-            withAllPrefixesAndSuffixes (prefixes, separators.terminals, nans, [this] (const MemoryBlock& data,
-                                                                                      const MemoryBlock& suffix)
+            for (const auto& [text, value] : trials)
             {
-                CharPointerType charPtr { (CharType*) data.getData() };
-                expect (std::isnan (CharacterFunctions::readDoubleValue (charPtr)));
-                expect (*charPtr == *(CharPointerType ((CharType*) suffix.getData())));
-            });
-        }
+                for (const auto& terminal : separators.terminals)
+                {
+                    MemoryBlock data { asciiToMemoryBlock (text, true) };
+                    data.append (terminal.getData(), terminal.getSize());
 
+                    CharPointerType charPtr { (CharType*) data.getData() };
+                    expectEquals (CharacterFunctions::readDoubleValue (charPtr), value);
+                    expect (*charPtr == *(CharPointerType ((CharType*) terminal.getData())));
+                }
+            }
+        };
+
+        const auto expectReadsWithAnySign = [&] (const std::vector<std::string>& texts, double value)
         {
-            // Too many integer digits to fit in a double, at lengths from issue #1805
-            const std::string nines1018 (1018, '9'), nines1100 (1100, '9'), nines25320 (25320, '9');
-            const auto nines1100WithFraction = nines1100 + ".5";
-            const auto oneFollowedBy1099Zeros = "1" + std::string (1099, '0');
-
-            std::vector<const char*> infCharPtrs = { "Inf", "inf", "INF", "InF", "1.0E1024", "1.23456789012345678901234567890e123456789",
-                                                     // Exponents that don't fit in an int, from issue #1804
-                                                     "1.0E2147483648", "1.0E4294967296", "1.0E99999999999999999999", "1e40666666666",
-                                                     // More digits than are kept, with an exponent close to the int limit
-                                                     "12345678901234567890123e2147483647",
-                                                     nines1018.c_str(), nines1100.c_str(), nines25320.c_str(),
-                                                     nines1100WithFraction.c_str(), oneFollowedBy1099Zeros.c_str() };
-            auto infs = asciiToMemoryBlocks (infCharPtrs, true);
-
-            withAllPrefixesAndSuffixes (prefixes, separators.terminals, infs, [this] (const MemoryBlock& data,
-                                                                                      const MemoryBlock& suffix)
+            for (const auto& text : texts)
             {
-                CharPointerType charPtr { (CharType*) data.getData() };
-                auto expected = charPtr[0] == '-' ? -std::numeric_limits<double>::infinity()
-                                                  :  std::numeric_limits<double>::infinity();
-                expectEquals (CharacterFunctions::readDoubleValue (charPtr), expected);
-                expect (*charPtr == *(CharPointerType ((CharType*) suffix.getData())));
-            });
-        }
+                for (const auto* sign : { "", "+", "-" })
+                {
+                    const auto expected = *sign == '-' ? -value : value;
 
+                    for (const auto& terminal : separators.terminals)
+                    {
+                        MemoryBlock data { asciiToMemoryBlock (sign + text, true) };
+                        data.append (terminal.getData(), terminal.getSize());
+
+                        CharPointerType charPtr { (CharType*) data.getData() };
+                        expectSameDouble (CharacterFunctions::readDoubleValue (charPtr), expected);
+                        expect (*charPtr == *(CharPointerType ((CharType*) terminal.getData())));
+                    }
+                }
+            }
+        };
+
+        struct StopTrial
         {
-            std::vector<const char*> zeroCharPtrs = { "1.0E-400", "1.23456789012345678901234567890e-123456789",
-                                                      // Exponents that don't fit in an int
-                                                      "1.0E-2147483649", "1.0E-4294967296", "1.0E-99999999999999999999", "1e-40666666666",
-                                                      // More digits than are kept, with an exponent close to the int limit
-                                                      "12345678901234567890123e-2147483647",
-                                                      // Zero with an exponent beyond the range of a double
-                                                      "0e400", "0.0E99999999999999999999",
-                                                      // Zero
-                                                      "0", "0.0", "0e0" };
-            auto zeros = asciiToMemoryBlocks (zeroCharPtrs, true);
+            const char* text;
+            double value;
+            int numCharsRead;
+        };
 
-            withAllPrefixesAndSuffixes (prefixes, separators.terminals, zeros, [this] (const MemoryBlock& data,
-                                                                                       const MemoryBlock& suffix)
+        const auto expectStops = [&] (std::initializer_list<StopTrial> trials)
+        {
+            for (const auto& trial : trials)
             {
-                CharPointerType charPtr { (CharType*) data.getData() };
-                const auto expected = charPtr[0] == '-' ? -0.0 : 0.0;
-                const auto result = CharacterFunctions::readDoubleValue (charPtr);
-                expectEquals (result, expected);
-                expect (std::signbit (result) == std::signbit (expected));
-                expect (*charPtr == *(CharPointerType ((CharType*) suffix.getData())));
-            });
-        }
+                const auto data = asciiToMemoryBlock (trial.text, false);
+                const CharPointerType start { (CharType*) data.getData() };
+                auto charPtr = start;
+                expectSameDouble (CharacterFunctions::readDoubleValue (charPtr), trial.value);
+                expectEquals ((int) start.lengthUpTo (charPtr), trial.numCharsRead);
+            }
+        };
 
+        const auto zeros = [] (size_t n) { return std::string (n, '0'); };
+
+        testCase ("readDoubleValue reads integers", [&]
+        {
+            expectReads ({
+                CHARPTR_DOUBLE_PAIR_COMBOS (0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (3),
+                CHARPTR_DOUBLE_PAIR_COMBOS (4931),
+                CHARPTR_DOUBLE_PAIR_COMBOS (5000),
+                CHARPTR_DOUBLE_PAIR_COMBOS (9862097),
+            });
+        });
+
+        testCase ("readDoubleValue reads numbers with a decimal point", [&]
+        {
+            expectReads ({
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.),
+                CHARPTR_DOUBLE_PAIR_COMBOS (9.),
+                CHARPTR_DOUBLE_PAIR_COMBOS (7.000),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.2),
+                CHARPTR_DOUBLE_PAIR_COMBOS (.298630),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.118),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.9000),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.0000001),
+                CHARPTR_DOUBLE_PAIR_COMBOS (500.0000001),
+                CHARPTR_DOUBLE_PAIR_COMBOS (9862098.2398604),
+            });
+        });
+
+        testCase ("readDoubleValue reads numbers with an exponent", [&]
+        {
+            expectReads ({
+                CHARPTR_DOUBLE_PAIR_COMBOS (0e0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.e0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.00000e0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (.0e7),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0e-5),
+                CHARPTR_DOUBLE_PAIR_COMBOS (2E0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (4.E0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.2000000E0),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.2000000E6),
+                CHARPTR_DOUBLE_PAIR_COMBOS (.398e3),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10e10),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.4962e+2),
+                CHARPTR_DOUBLE_PAIR_COMBOS (3198693.0973e4),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10973097.2087E-4),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.3986e00006),
+                CHARPTR_DOUBLE_PAIR_COMBOS (2087.3087e+00006),
+                CHARPTR_DOUBLE_PAIR_COMBOS (6.0872e-00006),
+            });
+        });
+
+        testCase ("readDoubleValue reads the largest and smallest normal doubles", [&]
+        {
+            expectReads ({
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.7976931348623157e+308),
+                CHARPTR_DOUBLE_PAIR_COMBOS (2.2250738585072014e-308),
+            });
+        });
+
+        testCase ("readDoubleValue rounds numbers with more digits than a double holds", [&]
+        {
+            expectReads ({
+                CHARPTR_DOUBLE_PAIR_COMBOS (17654321098765432.9),
+                CHARPTR_DOUBLE_PAIR_COMBOS (183456789012345678.9),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1934567890123456789.9),
+                CHARPTR_DOUBLE_PAIR_COMBOS (20345678901234567891.9),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752.000000),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752e3),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752e100),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752.000000e-5),
+                CHARPTR_DOUBLE_PAIR_COMBOS (10000000000000000303786028427003666890752.000005e-40),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.23456789012345678901234567890),
+                CHARPTR_DOUBLE_PAIR_COMBOS (1.23456789012345678901234567890e-111),
+            });
+        });
+
+        testCase ("readDoubleValue ignores leading zeros after the decimal point", [&]
+        {
+            expectReads ({
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.0000000000000000000001),
+                CHARPTR_DOUBLE_PAIR_COMBOS (0.000000000000000000000123456789012345678901234567890),
+            });
+        });
+
+        testCase ("readDoubleValue rounds using every digit", [&]
+        {
+            // Halfway between two doubles until the final digit
+            expectReads ({ CHARPTR_DOUBLE_PAIR_COMBOS (9007199254740993.00000000000000000000000000000000001) });
+        });
+
+        testCase ("readDoubleValue reads nan", [&]
+        {
+            expectReadsWithAnySign ({ "NaN", "nan", "NAN", "naN" }, nan);
+        });
+
+        testCase ("readDoubleValue reads infinity", [&]
+        {
+            expectReadsWithAnySign ({ "Inf", "inf", "INF", "InF" }, inf);
+        });
+
+        testCase ("readDoubleValue returns infinity for numbers too large for a double", [&]
+        {
+            expectReadsWithAnySign ({ "1.0E1024", "1.23456789012345678901234567890e123456789" }, inf);
+        });
+
+        testCase ("readDoubleValue returns infinity for exponents near or beyond the int limit", [&]
+        {
+            expectReadsWithAnySign ({ "1.0E2147483648",
+                                      "1.0E4294967296",
+                                      "1.0E99999999999999999999",
+                                      "1e40666666666",
+                                      "12345678901234567890123e2147483647" }, inf);
+        });
+
+        testCase ("readDoubleValue returns infinity for integers with too many digits", [&]
+        {
+            const std::string nines (1100, '9');
+
+            expectReadsWithAnySign ({ std::string (1018, '9'),
+                                      nines,
+                                      std::string (25320, '9'),
+                                      nines + ".5",
+                                      "1" + std::string (1099, '0') }, inf);
+        });
+
+        testCase ("readDoubleValue returns zero for numbers too small for a double", [&]
+        {
+            expectReadsWithAnySign ({ "1.0E-400", "1.23456789012345678901234567890e-123456789" }, 0.0);
+        });
+
+        testCase ("readDoubleValue returns zero for negative exponents near or beyond the int limit", [&]
+        {
+            expectReadsWithAnySign ({ "1.0E-2147483649",
+                                      "1.0E-4294967296",
+                                      "1.0E-99999999999999999999",
+                                      "1e-40666666666",
+                                      "12345678901234567890123e-2147483647" }, 0.0);
+        });
+
+        testCase ("readDoubleValue reads zero with any exponent", [&]
+        {
+            expectReadsWithAnySign ({ "0", "0.0", "0e0", "0e400", "0.0E99999999999999999999" }, 0.0);
+        });
+
+        testCase ("readDoubleValue reads the largest power of ten written out in full", [&]
+        {
+            expectReadsWithAnySign ({ "1" + zeros (308) }, 1.0e308);
+        });
+
+        testCase ("readDoubleValue reads long numbers whose exponent cancels out their digits", [&]
+        {
+            expectReadsWithAnySign ({ "1" + zeros (1000) + "e-1000",
+                                      "0." + zeros (999) + "1e1000" }, 1.0);
+        });
+
+        testCase ("readDoubleValue reads numbers around 64 characters long", [&]
+        {
+            expectReadsWithAnySign ({ "1." + zeros (60),
+                                      "1." + zeros (61),
+                                      "1." + zeros (62),
+                                      "1." + zeros (63) }, 1.0);
+        });
+
+        testCase ("readDoubleValue reads only the first three letters of inf and nan", [&]
+        {
+            expectStops ({ { "infinity",  inf,  3 },
+                           { "-Infinity", -inf, 4 },
+                           { "nan(1)",    nan,  3 } });
+        });
+
+        testCase ("readDoubleValue keeps the sign of negative zero", [&]
+        {
+            expectStops ({ { "-0",      -0.0, 2 },
+                           { "-0.0e10", -0.0, 7 } });
+        });
+
+        testCase ("readDoubleValue reads only the leading zero of a hexadecimal number", [&]
+        {
+            expectStops ({ { "0x1p3", 0.0,  1 },
+                           { "0X10",  0.0,  1 },
+                           { "-0x10", -0.0, 2 } });
+        });
+
+        testCase ("readDoubleValue stops at a character that can't continue the number", [&]
+        {
+            expectStops ({ { "1.5.5",  1.5,   3 },
+                           { "1e5e5",  1.0e5, 3 },
+                           { "1-2",    1.0,   1 },
+                           { "1e+x",   1.0,   1 },
+                           { "+.5",    0.5,   3 },
+                           { "  -.5x", -0.5,  5 } });
+        });
+
+        testCase ("readDoubleValue reads nothing from a malformed number", [&]
+        {
+            expectStops ({ { "+-5", 0.0, 0 },
+                           { "-+5", 0.0, 0 },
+                           { "--1", 0.0, 0 },
+                           { "- 5", 0.0, 0 },
+                           { ".e5", 0.0, 0 },
+                           { "e5",  0.0, 0 } });
+        });
+
+        testCase ("readDoubleValue reads nothing from text without a number", [&]
         {
             for (const auto& n : separators.nulls)
             {
@@ -598,112 +695,9 @@ public:
                 expectEquals (CharacterFunctions::readDoubleValue (charPtr), 0.0);
                 expect (charPtr == CharPointerType { (CharType*) data.getData() }.findEndOfWhitespace());
             }
-        }
+        });
 
-        beginTest ("readDoubleValue with many digits");
-        {
-            const auto zeros = [] (size_t n) { return std::string (n, '0'); };
-
-            const std::pair<std::string, double> longTrials[] =
-            {
-                // The largest power of ten that fits in a double, written out in full
-                { "1" + zeros (308), 1.0e308 },
-
-                // Many digits that are cancelled out by the exponent
-                { "1" + zeros (1000) + "e-1000", 1.0 },
-                { "0." + zeros (999) + "1e1000", 1.0 },
-
-                // Numbers either side of 64 characters long
-                { "1." + zeros (60), 1.0 },
-                { "1." + zeros (61), 1.0 },
-                { "1." + zeros (62), 1.0 },
-                { "1." + zeros (63), 1.0 },
-            };
-
-            for (const auto& [text, value] : longTrials)
-            {
-                for (const auto* prefix : { "", "+", "-" })
-                {
-                    for (const auto& terminal : separators.terminals)
-                    {
-                        MemoryBlock data { asciiToMemoryBlock ((prefix + text).c_str(), true) };
-                        data.append (terminal.getData(), terminal.getSize());
-
-                        CharPointerType charPtr { (CharType*) data.getData() };
-                        expectEquals (CharacterFunctions::readDoubleValue (charPtr), *prefix == '-' ? -value : value);
-                        expect (*charPtr == *(CharPointerType ((CharType*) terminal.getData())));
-                    }
-                }
-            }
-        }
-
-        beginTest ("readDoubleValue stops at the end of the number");
-        {
-            constexpr auto inf = std::numeric_limits<double>::infinity();
-            constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
-
-            struct StopTrial
-            {
-                const char* text;
-                double value;
-                int numCharsRead;
-            };
-
-            const StopTrial stopTrials[] =
-            {
-                // Only the first three letters of inf and nan are read
-                { "infinity",  inf,  3 },
-                { "-Infinity", -inf, 4 },
-                { "nan(1)",    nan,  3 },
-
-                // Negative zero keeps its sign
-                { "-0",      -0.0, 2 },
-                { "-0.0e10", -0.0, 7 },
-
-                // Hexadecimal numbers aren't supported, so only the leading zero is read
-                { "0x1p3", 0.0,  1 },
-                { "0X10",  0.0,  1 },
-                { "-0x10", -0.0, 2 },
-
-                // Characters that can't continue the number
-                { "1.5.5",  1.5,   3 },
-                { "1e5e5",  1.0e5, 3 },
-                { "1-2",    1.0,   1 },
-                { "1e+x",   1.0,   1 },
-                { "+.5",    0.5,   3 },
-                { "  -.5x", -0.5,  5 },
-
-                // No number
-                { "+-5", 0.0, 0 },
-                { "-+5", 0.0, 0 },
-                { "--1", 0.0, 0 },
-                { "- 5", 0.0, 0 },
-                { ".e5", 0.0, 0 },
-                { "e5",  0.0, 0 },
-            };
-
-            for (const auto& trial : stopTrials)
-            {
-                const auto data = asciiToMemoryBlock (trial.text, false);
-                const CharPointerType start { (CharType*) data.getData() };
-                auto charPtr = start;
-                const auto result = CharacterFunctions::readDoubleValue (charPtr);
-
-                if (std::isnan (trial.value))
-                {
-                    expect (std::isnan (result));
-                }
-                else
-                {
-                    expectEquals (result, trial.value);
-                    expect (std::signbit (result) == std::signbit (trial.value));
-                }
-
-                expectEquals ((int) start.lengthUpTo (charPtr), trial.numCharsRead);
-            }
-        }
-
-        beginTest ("readDoubleValue is independent of the global locale");
+        testCase ("readDoubleValue is independent of the global locale", [&]
         {
             if (const auto germanLocale = detail::tryToCreateScopedGlobalLocale ("de_DE.UTF-8"))
             {
@@ -719,7 +713,7 @@ public:
             {
                 logMessage ("The de_DE.UTF-8 locale is unavailable, skipping test");
             }
-        }
+        });
     }
 };
 
