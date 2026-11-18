@@ -203,6 +203,7 @@ public:
 
     void setMinimised (::Window, bool shouldBeMinimised) const;
     bool isMinimised  (::Window) const;
+    void setMinimiseAllowed (::Window, int styleFlags, bool allowed) const;
     bool isFullScreen (::Window) const;
 
     void setMaximised (::Window, bool shouldBeMinimised) const;

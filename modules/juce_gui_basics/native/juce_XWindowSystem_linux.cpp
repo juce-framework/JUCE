@@ -353,6 +353,34 @@ XContext windowHandleXContext;
 
 struct MotifWmHints
 {
+    // Mirrors the MWM_HINTS constants in Motif's MwmUtil.h
+    enum Flags : unsigned long
+    {
+        flagFunctions   = 1 << 0,
+        flagDecorations = 1 << 1
+    };
+
+    // Mirrors the MWM_FUNC constants in Motif's MwmUtil.h
+    enum Functions : unsigned long
+    {
+        functionResize   = 1 << 1,
+        functionMove     = 1 << 2,
+        functionMinimise = 1 << 3,
+        functionMaximise = 1 << 4,
+        functionClose    = 1 << 5
+    };
+
+    // Mirrors the MWM_DECOR constants in Motif's MwmUtil.h
+    enum Decorations : unsigned long
+    {
+        decorationBorder       = 1 << 1,
+        decorationResizeHandle = 1 << 2,
+        decorationTitle        = 1 << 3,
+        decorationMenu         = 1 << 4,
+        decorationMinimise     = 1 << 5,
+        decorationMaximise     = 1 << 6
+    };
+
     unsigned long flags       = 0;
     unsigned long functions   = 0;
     unsigned long decorations = 0;
@@ -3217,7 +3245,7 @@ void XWindowSystem::removeWindowDecorations (::Window windowH) const
         MotifWmHints motifHints;
         zerostruct (motifHints);
 
-        motifHints.flags = 2; /* MWM_HINTS_DECORATIONS */
+        motifHints.flags = MotifWmHints::flagDecorations;
         motifHints.decorations = 0;
 
         XWindowSystemUtilities::ScopedXLock xLock;
@@ -3264,6 +3292,38 @@ static void addAtomIfExists (bool condition, const char* key, ::Display* display
     }
 }
 
+void XWindowSystem::setMinimiseAllowed (::Window windowH, int styleFlags, bool allowed) const
+{
+    jassert (windowH != 0);
+
+    if ((styleFlags & ComponentPeer::windowHasTitleBar) != 0)
+    {
+        addWindowButtons (windowH, allowed ? styleFlags : styleFlags & ~ComponentPeer::windowHasMinimiseButton);
+        return;
+    }
+
+    const auto motifAtom = XWindowSystemUtilities::Atoms::getIfExists (display, "_MOTIF_WM_HINTS");
+
+    if (motifAtom == None)
+        return;
+
+    MotifWmHints motifHints;
+    zerostruct (motifHints);
+
+    // A window manager may minimise a window that has no decorations, unless the window lists
+    // the functions that it supports.
+    motifHints.flags = MotifWmHints::flagDecorations;
+
+    if (! allowed)
+        motifHints.flags |= MotifWmHints::flagFunctions;
+
+    motifHints.functions = MotifWmHints::functionResize | MotifWmHints::functionMove
+                         | MotifWmHints::functionMaximise | MotifWmHints::functionClose;
+
+    XWindowSystemUtilities::ScopedXLock xLock;
+    xchangeProperty (windowH, motifAtom, motifAtom, 32, &motifHints, 5);
+}
+
 void XWindowSystem::addWindowButtons (::Window windowH, int styleFlags) const
 {
     jassert (windowH != 0);
@@ -3276,30 +3336,30 @@ void XWindowSystem::addWindowButtons (::Window windowH, int styleFlags) const
         MotifWmHints motifHints;
         zerostruct (motifHints);
 
-        motifHints.flags = 1 | 2; /* MWM_HINTS_FUNCTIONS | MWM_HINTS_DECORATIONS */
-        motifHints.decorations = 2 /* MWM_DECOR_BORDER */ | 8 /* MWM_DECOR_TITLE */ | 16; /* MWM_DECOR_MENU */
+        motifHints.flags = MotifWmHints::flagFunctions | MotifWmHints::flagDecorations;
+        motifHints.decorations = MotifWmHints::decorationBorder | MotifWmHints::decorationTitle | MotifWmHints::decorationMenu;
 
-        motifHints.functions = 4 /* MWM_FUNC_MOVE */;
+        motifHints.functions = MotifWmHints::functionMove;
 
         if ((styleFlags & ComponentPeer::windowHasCloseButton) != 0)
-            motifHints.functions |= 32; /* MWM_FUNC_CLOSE */
+            motifHints.functions |= MotifWmHints::functionClose;
 
         if ((styleFlags & ComponentPeer::windowHasMinimiseButton) != 0)
         {
-            motifHints.functions |= 8; /* MWM_FUNC_MINIMIZE */
-            motifHints.decorations |= 0x20; /* MWM_DECOR_MINIMIZE */
+            motifHints.functions |= MotifWmHints::functionMinimise;
+            motifHints.decorations |= MotifWmHints::decorationMinimise;
         }
 
         if ((styleFlags & ComponentPeer::windowHasMaximiseButton) != 0)
         {
-            motifHints.functions |= 0x10; /* MWM_FUNC_MAXIMIZE */
-            motifHints.decorations |= 0x40; /* MWM_DECOR_MAXIMIZE */
+            motifHints.functions |= MotifWmHints::functionMaximise;
+            motifHints.decorations |= MotifWmHints::decorationMaximise;
         }
 
         if ((styleFlags & ComponentPeer::windowIsResizable) != 0)
         {
-            motifHints.functions |= 2; /* MWM_FUNC_RESIZE */
-            motifHints.decorations |= 0x4; /* MWM_DECOR_RESIZEH */
+            motifHints.functions |= MotifWmHints::functionResize;
+            motifHints.decorations |= MotifWmHints::decorationResizeHandle;
         }
 
         xchangeProperty (windowH, motifAtom, motifAtom, 32, &motifHints, 5);
