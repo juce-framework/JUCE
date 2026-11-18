@@ -1713,13 +1713,15 @@ private:
     std::array<ChannelMap, 2> activeChannelMap;
     DeviceSetupChangedListener* listener;
     AudioIODeviceCallback* callback{};
-    AudioDeviceProcessor processor { coreAudioDevice, this };
     std::map<PlaybackDirection, AudioBuffer<float>> buffers;
     std::atomic<bool> playing{};
     std::atomic<UInt64> suspendedUntil{};
     std::atomic<bool> detectedSetupChange{};
     CoreAudioTimeConversions timeConversions;
     mutable std::mutex errorMutex;
+
+    // This must be the last member as it may call back into this object.
+    AudioDeviceProcessor processor { coreAudioDevice, this };
 };
 
 //==============================================================================
@@ -1993,6 +1995,11 @@ private:
                     triggerAsyncUpdate();
                 }));
             }
+        }
+
+        ~CoreAudioIODevice() override
+        {
+            cancelPendingUpdate();
         }
 
         AudioDevice getCoreAudioDevice (PlaybackDirection direction) const
@@ -2374,18 +2381,23 @@ private:
         }
 
         //==============================================================================
+        std::mutex mutex;
         std::array<AudioDevice, 2> ioDevices;
         AggregateDeviceDescription description { aggregateDevicePrefix + String ((int) getpid()), ioDevices };
         AggregateAudioDevice aggregateDevice { description.createAggregateAudioDevice() };
         String lastError;
-        std::shared_ptr<PropertyListener> onAnyDevicePropertyChanged;
-        DeviceConfigurator deviceConfigurator { this, aggregateDevice, this };
-        DeviceSetup currentSetup { deviceConfigurator.getCurrentSetup() };
-        PlaybackHandler playbackHandler { aggregateDevice, this };
-        std::vector<std::shared_ptr<PropertyListener>> onSubDeviceDied;
         std::atomic<bool> opened{};
         std::atomic<bool> ioDeviceRemovalPending{};
-        std::mutex mutex;
+        PlaybackHandler playbackHandler { aggregateDevice, this };
+
+        // The configurator must be declared after the playback handler, as it
+        // may call back into this object, which then uses the playback handler.
+        DeviceConfigurator deviceConfigurator { this, aggregateDevice, this };
+        DeviceSetup currentSetup { deviceConfigurator.getCurrentSetup() };
+
+        // These must be the last members as they may call back into this object.
+        std::shared_ptr<PropertyListener> onAnyDevicePropertyChanged;
+        std::vector<std::shared_ptr<PropertyListener>> onSubDeviceDied;
     };
 
 public:
