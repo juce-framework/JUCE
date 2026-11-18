@@ -71,6 +71,7 @@ public:
         getNativeRealtimeModifiers = [] { return getLinuxRealtimeModifiers (LinuxInputBackend::x11); };
 
         updateVBlankTimer();
+        modalComponentManagerChanged();
     }
 
     ~X11ComponentPeer() override
@@ -323,6 +324,9 @@ public:
 
     void setMinimised (bool shouldBeMinimised) override
     {
+        if (shouldBeMinimised && isModalOrBlockedByModal())
+            return;
+
         if (shouldBeMinimised)
             XWindowSystem::getInstance()->setMinimised (windowH, shouldBeMinimised);
         else
@@ -331,12 +335,18 @@ public:
 
     bool isMinimised() const override
     {
-        return XWindowSystem::getInstance()->isMinimised (windowH);
+        auto* instance = XWindowSystem::getInstance();
+
+        if (! instance->isMinimised (windowH))
+            return false;
+
+        const auto transientParent = instance->getTransientFor (windowH);
+        return transientParent == 0 || ! instance->isMinimised (transientParent);
     }
 
     bool isShowing() const override
     {
-        return ! XWindowSystem::getInstance()->isMinimised (windowH);
+        return ! isMinimised();
     }
 
     void setFullScreen (bool shouldBeFullScreen) override
@@ -584,6 +594,23 @@ public:
 
 private:
     //==============================================================================
+    bool isModalOrBlockedByModal() const
+    {
+        return component.isCurrentlyModal() || component.isCurrentlyBlockedByAnotherModalComponent();
+    }
+
+    void modalComponentManagerChanged()
+    {
+        if (parentWindow != 0)
+            return;
+
+        const auto allowed = ! isModalOrBlockedByModal();
+
+        if (std::exchange (minimiseAllowed, allowed) != allowed)
+            XWindowSystem::getInstance()->setMinimiseAllowed (windowH, getStyleFlags(), allowed);
+    }
+
+    //==============================================================================
     class X11RepaintManager
     {
     public:
@@ -800,6 +827,9 @@ private:
     Array<Component*> glRepaintListeners;
     ScopedWindowAssociation association;
     unsigned long moveResizeSerial = 0;
+    bool minimiseAllowed = true;
+    ErasedScopeGuard modalChangeListenerScope = detail::ComponentHelpers::ModalComponentManagerChangeNotifier::getInstance()
+        .addListener ([this] { modalComponentManagerChanged(); });
 
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (X11ComponentPeer)
