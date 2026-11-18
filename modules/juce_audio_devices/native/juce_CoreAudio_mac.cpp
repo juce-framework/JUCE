@@ -1375,30 +1375,57 @@ public:
     bool start()
     {
         numOverloads = 0;
-        return created
+
+        const auto started = created
             && device.isAlive()
             && tryMultiple ([&] { return checkStatus (AudioDeviceStart (device.getId(), processorId)); }, 3);
+
+        const SpinLock::ScopedLockType lock { runningLock };
+        running = started;
+
+        return started;
     }
 
     void stop()
     {
-        if (created
-            && device.isAlive()
-            && tryMultiple ([&] { return checkStatus (AudioDeviceStop (device.getId(), processorId)); }, 3))
         {
+            const SpinLock::ScopedLockType lock { runningLock };
             running = false;
         }
+
+        const auto stopAudioDevice = [&]
+        {
+            return checkStatus (AudioDeviceStop (device.getId(), processorId));
+        };
+
+        if (created && device.isAlive())
+            tryMultiple (stopAudioDevice, 3);
     }
 
     virtual ~AudioDeviceProcessor()
     {
-        if (created && device.isAlive())
-            checkStatus (AudioDeviceDestroyIOProcID (device.getId(), processorId));
+        {
+            const SpinLock::ScopedLockType lock { runningLock };
+            running = false;
+        }
+
+        const auto destroyIOProcID = [&]
+        {
+            return checkStatus (AudioDeviceDestroyIOProcID (device.getId(), processorId));
+        };
+
+        if (created && ! tryMultiple (destroyIOProcID, 3) && device.isAlive())
+        {
+            // Bad things might happen! CoreAudio has failed to destroy our
+            // IO processor, if the callback is fired after this point there
+            // will likely be a crash! If you encounter this assertion
+            // please let the JUCE team know! Include plenty of context to help
+            // us understand under what conditions this occurs.
+            jassertfalse;
+        }
     }
 
-    bool isRunning() const { return running; }
-
-    int getNumOverloads() const { return isRunning() ? numOverloads.load() : -1; }
+    int getNumOverloads() const { return running ? numOverloads.load() : -1; }
 
 private:
     virtual void onError (const String& message) const
@@ -1411,6 +1438,7 @@ private:
     std::atomic<int> numOverloads{};
     std::shared_ptr<PropertyListener> onOverload = device.createPropertyListener (kAudioDeviceProcessorOverload, [&] { ++numOverloads; });
     std::atomic<bool> running{};
+    SpinLock runningLock;
     AudioDeviceIOProcID processorId{};
     AudioDeviceIOBlock callback = ^(const AudioTimeStamp* inNow,
                                     const AudioBufferList* inInputData,
@@ -1432,6 +1460,11 @@ private:
                 zeromem (buffer.mData, buffer.mDataByteSize);
         }
 
+        const SpinLock::ScopedTryLockType lock { runningLock };
+
+        if (! lock.isLocked() || ! running)
+            return;
+
         listener->audioDeviceProcessorCallback (numSamples,
                                                 inNow,
                                                 inInputData,
@@ -1443,8 +1476,7 @@ private:
     std::atomic<bool> created = checkStatus (AudioDeviceCreateIOProcIDWithBlock (&processorId, device.getId(), nullptr, callback));
     std::shared_ptr<PropertyListener> onDeviceDied = device.createPropertyListener (kAudioDevicePropertyDeviceIsAlive, [&]
     {
-        if (! device.isAlive())
-            running = false;
+        running = false;
     });
 };
 
@@ -1481,8 +1513,6 @@ public:
                 std::array<ChannelMap, 2> newChannelMap,
                 AudioIODeviceCallback* newCallback)
     {
-        const SpinLock::ScopedLockType lock { mutex };
-
         if (playing)
             stopInternal();
 
@@ -1537,17 +1567,11 @@ public:
 
     void stop()
     {
-        const SpinLock::ScopedLockType lock { mutex };
-
         if (playing)
             stopInternal();
     }
 
-    AudioIODeviceCallback* getCallback() const
-    {
-        const SpinLock::ScopedLockType lock { mutex };
-        return callback;
-    }
+    AudioIODeviceCallback* getCallback() const { return callback; }
 
     bool isPlaying() const { return playing; }
 
@@ -1618,9 +1642,7 @@ private:
                                        AudioBufferList* outOutputData,
                                        const AudioTimeStamp* inOutputTime) override
     {
-        const SpinLock::ScopedTryLockType lock { mutex };
-
-        if (! lock.isLocked() || detectedSetupChange)
+        if (detectedSetupChange)
             return;
 
         // There is no reliable callback to detect when the buffer size actually
@@ -1697,7 +1719,6 @@ private:
     std::atomic<UInt64> suspendedUntil{};
     std::atomic<bool> detectedSetupChange{};
     CoreAudioTimeConversions timeConversions;
-    mutable SpinLock mutex;
     mutable std::mutex errorMutex;
 };
 
