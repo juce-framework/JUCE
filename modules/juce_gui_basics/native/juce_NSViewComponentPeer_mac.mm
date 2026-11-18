@@ -617,6 +617,9 @@ public:
 
     void setMinimised (bool shouldBeMinimised) override
     {
+        if (shouldBeMinimised && (component.isCurrentlyModal() || component.isCurrentlyBlockedByAnotherModalComponent()))
+            return;
+
         if (! isSharedWindow)
         {
             if (shouldBeMinimised)
