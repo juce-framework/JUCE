@@ -2830,9 +2830,19 @@ void Component::internalBroughtToFront()
         return;
 
     // When brought to the front and there's a modal component blocking this one,
-    // we need to bring the modal one to the front instead.
+    // we need to bring the modal one to the front instead. A temporary window, such as a
+    // menu, tooltip or shadow, is meant to appear over the modal component, so showing one
+    // doesn't need the modal component brought forward.
+    const auto isTemporaryWindow = std::invoke ([&]
+    {
+        if (auto* peer = isOnDesktop() ? getPeer() : nullptr)
+            return (peer->getStyleFlags() & ComponentPeer::windowIsTemporary) != 0;
+
+        return false;
+    });
+
     if (auto* cm = getCurrentlyModalComponent())
-        if (cm->getTopLevelComponent() != getTopLevelComponent())
+        if (cm->getTopLevelComponent() != getTopLevelComponent() && ! isTemporaryWindow)
             ModalComponentManager::getInstance()->bringModalComponentsToFront (false); // very important that this is false, otherwise in Windows,
                                                                                        // non-front components can't get focus when another modal comp is
                                                                                        // active, and therefore can't receive mouse-clicks
