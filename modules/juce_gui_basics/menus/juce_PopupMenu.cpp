@@ -401,6 +401,9 @@ struct MenuWindow final : public Component, private AsyncUpdater
 
         auto& lf = getLookAndFeel();
 
+        setOpaque (lf.findColour (backgroundColourId).isOpaque()
+                     || (options.getParentComponent() == nullptr && ! Desktop::canUseSemiTransparentWindows()));
+
         if (auto* pc = options.getParentComponent())
         {
             pc->addChildComponent (this);
@@ -421,6 +424,12 @@ struct MenuWindow final : public Component, private AsyncUpdater
 
                 return false;
             });
+
+            // The menu's scale depends on the platform scale of its window, so the window is
+            // created on the display where the menu will open, before the menu is laid out.
+            // The layout places the items relative to windowPos, which starts as the window's bounds.
+            setTopLeftPosition (options.getTargetScreenArea().getCentre());
+            windowPos = getBounds();
 
             addToDesktop (DesktopWindowOptions().withStyleFlags (ComponentPeer::windowIsTemporary
                                                                  | ComponentPeer::windowIgnoresKeyPresses
@@ -461,13 +470,6 @@ struct MenuWindow final : public Component, private AsyncUpdater
                 return 1.0;
             });
 
-            // Move the menu window's peer to the screen where it will display so that we can
-            // retrieve the peer's native scale there.
-            // The final position will be computed and applied later on.
-
-            const ScopeGuard scope { [this, pos = getPosition()] { setTopLeftPosition (pos.x, pos.y); } };
-            setTopLeftPosition (options.getTargetScreenArea().getCentre());
-
             const auto selfScale = std::invoke ([&]
             {
                 if (auto* selfPeer = getPeer())
@@ -478,9 +480,6 @@ struct MenuWindow final : public Component, private AsyncUpdater
 
             return baseScale * (float) targetScale / (float) selfScale;
         });
-
-        setOpaque (lf.findColour (backgroundColourId).isOpaque()
-                     || (options.getParentComponent() == nullptr && ! Desktop::canUseSemiTransparentWindows()));
 
         const auto initialSelectedId = options.getInitiallySelectedItemId();
 
