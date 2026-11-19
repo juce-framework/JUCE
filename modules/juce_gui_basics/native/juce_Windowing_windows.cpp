@@ -1646,7 +1646,10 @@ public:
             // Must be careful not to try to put a topmost window behind a normal one, or Windows
             // promotes the normal one to be topmost!
             if (component.isAlwaysOnTop() == otherPeer->getComponent().isAlwaysOnTop())
-                setWindowZOrder (hwnd, otherPeer->hwnd);
+            {
+                if (GetWindow (otherPeer->hwnd, GW_HWNDNEXT) != hwnd)
+                    setWindowZOrder (hwnd, otherPeer->hwnd);
+            }
             else if (otherPeer->getComponent().isAlwaysOnTop())
                 setWindowZOrder (hwnd, HWND_TOP);
         }
@@ -4617,6 +4620,9 @@ private:
         const bool hasMoved = (oldBounds.getPosition() != newBounds.getPosition());
         const bool hasResized = (oldBounds.getWidth() != newBounds.getWidth()
                                   || oldBounds.getHeight() != newBounds.getHeight());
+
+        if (! hasMoved && ! hasResized)
+            return;
 
         DWORD flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED;
         if (! hasMoved)    flags |= SWP_NOMOVE;
