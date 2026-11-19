@@ -38,15 +38,19 @@ namespace juce
 //==============================================================================
 struct OutlineWindowComponent final : public Component
 {
-    OutlineWindowComponent (Component* c, FocusOutline::OutlineWindowProperties& p)
+    OutlineWindowComponent (Component* c, FocusOutline::OutlineWindowProperties& p, Rectangle<int> initialBounds)
       : target (c), props (p)
     {
-        setVisible (true);
         setInterceptsMouseClicks (false, false);
+
+        // The window is given its final state before it is created, so that it is created, shown
+        // and ordered once rather than created small and then moved into place.
+        setAlwaysOnTop (c->isAlwaysOnTop());
+        setBounds (initialBounds);
+        setVisible (true);
 
         if (target->isOnDesktop())
         {
-            setSize (1, 1);
             addToDesktop (DesktopWindowOptions().withStyleFlags (ComponentPeer::windowIgnoresMouseClicks
                                                                  | ComponentPeer::windowIsTemporary
                                                                  | ComponentPeer::windowIgnoresKeyPresses)
@@ -164,17 +168,7 @@ void FocusOutline::updateOutlineWindow()
     if (owner->isShowing()
          && owner->getWidth() > 0 && owner->getHeight() > 0)
     {
-        if (outlineWindow == nullptr)
-            outlineWindow = std::make_unique<OutlineWindowComponent> (owner, *properties);
-
-        WeakReference<Component> deletionChecker (outlineWindow.get());
-
-        outlineWindow->setAlwaysOnTop (owner->isAlwaysOnTop());
-
-        if (deletionChecker == nullptr)
-            return;
-
-        const auto windowBounds = [this]
+        const auto windowBounds = std::invoke ([this]
         {
             const auto bounds = properties->getOutlineBounds (*owner);
 
@@ -182,7 +176,20 @@ void FocusOutline::updateOutlineWindow()
                 return lastParentComp->getLocalArea (nullptr, bounds);
 
             return bounds;
-        }();
+        });
+
+        if (outlineWindow == nullptr)
+        {
+            outlineWindow = std::make_unique<OutlineWindowComponent> (owner, *properties, windowBounds);
+            return;
+        }
+
+        WeakReference<Component> deletionChecker (outlineWindow.get());
+
+        outlineWindow->setAlwaysOnTop (owner->isAlwaysOnTop());
+
+        if (deletionChecker == nullptr)
+            return;
 
         outlineWindow->setBounds (windowBounds);
     }

@@ -1069,14 +1069,20 @@ public:
             popupDisplay.reset (new PopupDisplayComponent (owner, parentForPopupDisplay == nullptr));
 
             if (parentForPopupDisplay != nullptr)
+            {
                 parentForPopupDisplay->addChildComponent (popupDisplay.get());
+                updatePopupDisplay();
+            }
             else
+            {
+                // Position the popup before creating its native window, so that it is created in place
+                updatePopupDisplay();
                 popupDisplay->addToDesktop (DesktopWindowOptions().withStyleFlags (ComponentPeer::windowIsTemporary
                                                                                    | ComponentPeer::windowIgnoresKeyPresses
                                                                                    | ComponentPeer::windowIgnoresMouseClicks)
                                                                   .withAssociatedComponent (&owner));
+            }
 
-            updatePopupDisplay();
             popupDisplay->setVisible (true);
         }
     }
