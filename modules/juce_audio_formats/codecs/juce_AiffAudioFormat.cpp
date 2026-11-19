@@ -599,6 +599,9 @@ public:
 
                     input->setPosition (chunkEnd + (chunkEnd & 1)); // (chunks should be aligned to an even byte address)
                 }
+
+                if (! hasGotData)
+                    lengthInSamples = 0;
             }
         }
 
@@ -682,9 +685,9 @@ public:
             && bytesPerFrame == (int) (numChannels * bitsPerSample / 8);
     }
 
-    int bytesPerFrame;
-    int64 dataChunkStart;
-    bool littleEndian;
+    int bytesPerFrame = 0;
+    int64 dataChunkStart = 0;
+    bool littleEndian = false;
 
 private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AiffAudioFormatReader)
@@ -1088,5 +1091,116 @@ std::unique_ptr<AudioFormatWriter> AiffAudioFormat::createWriterFor (std::unique
                                                     (unsigned int) options.getBitsPerSample(),
                                                     metadata);
 }
+
+//==============================================================================
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+struct AiffAudioFormatTests final : public UnitTest
+{
+    AiffAudioFormatTests()
+        : UnitTest ("AIFF audio format tests", UnitTestCategories::audio)
+    {}
+
+    void runTest() override
+    {
+        testCase ("A file with a complete SSND chunk can be read", [&]
+        {
+            const auto reader = createReader (createPcm16Aiff());
+            expect (reader != nullptr);
+
+            if (reader == nullptr)
+                return;
+
+            expectEquals ((int) reader->sampleRate, 44100);
+            expectEquals ((int) reader->numChannels, numTestChannels);
+            expectEquals (reader->lengthInSamples, (int64) numTestFrames);
+
+            std::vector<int> left ((size_t) numTestFrames), right ((size_t) numTestFrames);
+            int* const channels[] { left.data(), right.data() };
+            expect (reader->read (channels, numTestChannels, 0, numTestFrames, false));
+
+            for (int frame = 0; frame < numTestFrames; ++frame)
+            {
+                expectEquals (left[(size_t) frame] >> 16, (int) getTestSample (0, frame));
+                expectEquals (right[(size_t) frame] >> 16, (int) getTestSample (1, frame));
+            }
+        });
+
+        testCase ("A file without an SSND chunk has no readable samples", [&]
+        {
+            const auto reader = createReader (createPcm16Aiff (false));
+            expect (reader != nullptr && reader->lengthInSamples == 0);
+        });
+
+        testCase ("A file truncated inside its SSND chunk has no readable samples", [&]
+        {
+            auto aiff = createPcm16Aiff();
+            aiff.setSize (aiff.getSize() - 64);
+
+            const auto reader = createReader (aiff);
+            expect (reader != nullptr && reader->lengthInSamples == 0);
+        });
+    }
+
+private:
+    static constexpr int numTestChannels = 2;
+    static constexpr int numTestFrames = 32;
+
+    static short getTestSample (int channel, int frame)
+    {
+        return (short) ((channel + 1) * 1000 + frame);
+    }
+
+    /*  Creates a minimal 16-bit stereo AIFF file. The COMM chunk always declares numTestFrames
+        frames, even if the SSND chunk is omitted, in order to simulate malformed files.
+    */
+    static MemoryBlock createPcm16Aiff (bool includeSoundData = true)
+    {
+        using namespace AiffFileHelpers;
+
+        constexpr int bytesPerFrame = numTestChannels * 2;
+
+        MemoryOutputStream body;
+        body.writeInt (chunkName ("AIFF"));
+
+        body.writeInt (chunkName ("COMM"));
+        body.writeIntBigEndian (18);
+        body.writeShortBigEndian ((short) numTestChannels);
+        body.writeIntBigEndian (numTestFrames);
+        body.writeShortBigEndian (16);
+
+        // 44100 as an 80-bit extended float
+        const uint8 sampleRateBytes[] { 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0 };
+        body.write (sampleRateBytes, sizeof (sampleRateBytes));
+
+        if (includeSoundData)
+        {
+            body.writeInt (chunkName ("SSND"));
+            body.writeIntBigEndian (8 + numTestFrames * bytesPerFrame);
+            body.writeIntBigEndian (0);     // offset
+            body.writeIntBigEndian (0);     // block size
+
+            for (int frame = 0; frame < numTestFrames; ++frame)
+                for (int channel = 0; channel < numTestChannels; ++channel)
+                    body.writeShortBigEndian (getTestSample (channel, frame));
+        }
+
+        MemoryOutputStream out;
+        out.writeInt (chunkName ("FORM"));
+        out.writeIntBigEndian ((int) body.getDataSize());
+        out.write (body.getData(), body.getDataSize());
+        return out.getMemoryBlock();
+    }
+
+    static std::unique_ptr<AudioFormatReader> createReader (const MemoryBlock& mb)
+    {
+        return rawToUniquePtr (AiffAudioFormat().createReaderFor (new MemoryInputStream (mb, true), true));
+    }
+};
+
+static AiffAudioFormatTests aiffAudioFormatTests;
+
+#endif
 
 } // namespace juce
