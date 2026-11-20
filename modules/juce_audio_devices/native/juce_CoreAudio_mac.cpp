@@ -1990,6 +1990,7 @@ private:
         ~CoreAudioIODevice() override
         {
             cancelPendingUpdate();
+            close();
         }
 
         AudioDevice getAggregateDevice() const
