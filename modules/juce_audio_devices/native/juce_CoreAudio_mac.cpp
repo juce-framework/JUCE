@@ -1940,7 +1940,9 @@ private:
 
         const auto newSampleRate = coreAudioDevice.getSampleRate();
 
-        if (approximatelyEqual (currentSetup.sampleRate, newSampleRate))
+        // A device reports a rate of 0 while it's being removed, or once it has
+        // lost its clock source. That isn't a rate to configure.
+        if (newSampleRate <= 0.0 || approximatelyEqual (currentSetup.sampleRate, newSampleRate))
             return;
 
         JUCE_COREAUDIO_LOG ("Detected sample rate change from " + String { currentSetup.sampleRate } + "Hz -> " + String { newSampleRate } + "Hz");
