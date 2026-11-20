@@ -1927,7 +1927,7 @@ private:
     }
 
     std::optional<Array<int>> bufferSizesToTry;
-    ConfigurationStage stage;
+    ConfigurationStage stage { ConfigurationStage::request };
     AudioIODevice* juceDevice;
     AudioDevice coreAudioDevice;
     DeviceSetupChangedListener* listener;
