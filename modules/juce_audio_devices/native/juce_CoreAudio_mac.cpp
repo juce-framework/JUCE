@@ -1032,8 +1032,8 @@ public:
            #endif
 
         for (auto selector : { kAudioAggregateDevicePropertyClockDevice, subDeviceSelector })
-            if (auto uid = getPropertyOrDefault<CFStringProperty> (selector); CFStringGetLength (uid.get()) > 0)
-                return String::fromCFString (uid.get());
+            if (auto uid = String::fromCFString (getPropertyOrDefault<CFStringProperty> (selector).get()); uid.isNotEmpty())
+                return uid;
 
         if (auto devices = getSubDevices(); ! devices.empty())
             return devices[0].getUid();
