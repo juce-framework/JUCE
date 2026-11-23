@@ -1246,13 +1246,13 @@ public:
         // Complete the window initialisation on the calling thread
         setTitle (component.getName());
 
-        updateCurrentMonitorAndRefreshVBlankDispatcher (ForceRefreshDispatcher::yes);
+        vblankConnection.emplace (hwnd, static_cast<ComponentPeer::VBlankListener&> (*this));
 
         if (parentToAddTo != nullptr)
         {
             monitorUpdateTimer.emplace ([this]
                                         {
-                                            updateCurrentMonitorAndRefreshVBlankDispatcher (ForceRefreshDispatcher::yes);
+                                            updateVBlankDisplay();
                                             monitorUpdateTimer->startTimer (1000);
                                         });
         }
@@ -1268,7 +1268,7 @@ public:
         // Clean up that needs to happen on the calling thread
         suspendResumeRegistration = {};
 
-        VBlankDispatcher::getInstance()->removeListener (*this);
+        vblankConnection.reset();
 
         // do this first to avoid messages arriving for this window before it's destroyed
         JuceWindowIdentifier::setAsJUCEWindow (hwnd, false);
@@ -1733,6 +1733,11 @@ public:
         if (! isValidPeer (this)) // (in case this peer was deleted by a listener)
             return;
 
+        // WM_PAINT isn't dispatched while input is waiting, so a slow input handler would
+        // otherwise stop the window from painting
+        if (GetUpdateRect (hwnd, nullptr, FALSE))
+            handlePaintMessage();
+
         if (renderContext != nullptr)
             renderContext->onVBlank();
     }
@@ -2104,7 +2109,6 @@ private:
     double scaleFactor = 1.0;
     std::optional<double> scaleFactorOverride;
     bool inDpiChange = 0, inHandlePositionChanged = 0;
-    HMONITOR currentMonitor = nullptr;
 
     struct OwnerPosition
     {
@@ -3620,31 +3624,10 @@ private:
         return physicalBorder->addedTo (withSnappedPosition);
     }
 
-    enum class ForceRefreshDispatcher
+    void updateVBlankDisplay()
     {
-        no,
-        yes
-    };
-
-    static void updateVBlankDispatcherForAllPeers (ForceRefreshDispatcher force = ForceRefreshDispatcher::no)
-    {
-        // There's an edge case where only top-level windows seem to get WM_SETTINGCHANGE
-        // messages, which means that if we have a plugin that opens its own top-level/desktop
-        // window, then the extra window might get a SETTINGCHANGE but the plugin window may not.
-        // If we only update the vblank dispatcher for windows that get a SETTINGCHANGE, we might
-        // miss child windows, and those windows won't be able to repaint.
-
-        for (auto i = getNumPeers(); --i >= 0;)
-            if (auto* peer = static_cast<HWNDComponentPeer*> (getPeer (i)))
-                peer->updateCurrentMonitorAndRefreshVBlankDispatcher (force);
-    }
-
-    void updateCurrentMonitorAndRefreshVBlankDispatcher (ForceRefreshDispatcher force = ForceRefreshDispatcher::no)
-    {
-        auto monitor = MonitorFromWindow (hwnd, MONITOR_DEFAULTTONULL);
-
-        if (std::exchange (currentMonitor, monitor) != monitor || force == ForceRefreshDispatcher::yes)
-            VBlankDispatcher::getInstance()->updateDisplay (*this, currentMonitor);
+        if (vblankConnection.has_value())
+            vblankConnection->displayMayHaveChanged();
     }
 
     bool handlePositionChanged()
@@ -3674,7 +3657,7 @@ private:
         }
 
         handleMovedOrResized();
-        updateCurrentMonitorAndRefreshVBlankDispatcher();
+        updateVBlankDisplay();
 
         return ! dontRepaint; // to allow non-accelerated openGL windows to draw themselves correctly
     }
@@ -3863,9 +3846,12 @@ private:
     {
         forceDisplayUpdate();
 
-        auto* dispatcher = VBlankDispatcher::getInstance();
-        dispatcher->reconfigureDisplays();
-        updateVBlankDispatcherForAllPeers (ForceRefreshDispatcher::yes);
+        // There's an edge case where only top-level windows seem to get WM_SETTINGCHANGE
+        // messages, which means that if we have a plugin that opens its own top-level/desktop
+        // window, then the extra window might get a SETTINGCHANGE but the plugin window may not.
+        // Reconfiguring the dispatcher moves every window's connection to its current display,
+        // so a window that didn't get the message is updated as well.
+        VBlankDispatcher::getInstance()->reconfigureDisplays();
     }
 
     //==============================================================================
@@ -5028,6 +5014,8 @@ private:
 
     ScopedSuspendResumeNotificationRegistration suspendResumeRegistration;
     std::optional<TimedCallback> monitorUpdateTimer;
+
+    std::optional<VBlankMessageThreadConnection> vblankConnection;
 
     std::unique_ptr<RenderContext> renderContext;
     std::optional<LPARAM> captionMouseDown;

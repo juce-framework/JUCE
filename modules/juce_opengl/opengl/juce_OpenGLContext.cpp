@@ -36,6 +36,8 @@
 
 #if JUCE_MAC
  #include <juce_gui_basics/native/juce_PerScreenDisplayLinks_mac.h>
+#elif JUCE_WINDOWS
+ #include <juce_gui_basics/native/juce_VBlankConnection_windows.h>
 #endif
 
 namespace juce
@@ -173,7 +175,7 @@ public:
         else
             nativeContext.reset();
 
-        refreshDisplayLinkConnection();
+        refreshVBlankConnection();
     }
 
     ~CachedImage() override
@@ -190,6 +192,10 @@ public:
 
     void stop()
     {
+       #if JUCE_WINDOWS
+        vblankConnection.reset();
+       #endif
+
         // make sure everything has finished executing
         state |= StateFlags::pendingDestruction;
 
@@ -260,14 +266,14 @@ public:
     bool invalidateAll() override
     {
         validArea.clear();
-        triggerRepaint();
+        triggerComponentRepaint();
         return false;
     }
 
     bool invalidate (const Rectangle<int>& area) override
     {
         validArea.subtract (area.toFloat().transformedBy (transform).getSmallestIntegerContainer());
-        triggerRepaint();
+        triggerComponentRepaint();
         return false;
     }
 
@@ -279,6 +285,21 @@ public:
     void triggerRepaint()
     {
         state |= (StateFlags::pendingRender | StateFlags::paintComponents);
+        renderThread->triggerRepaint();
+    }
+
+    void triggerComponentRepaint()
+    {
+        state |= (StateFlags::pendingRender | StateFlags::paintComponents);
+
+       #if JUCE_WINDOWS
+        // When frames are paced from the vblank, the repaint is picked up by the next
+        // vblank callback. Waking the render thread here would render an extra frame
+        // between vblanks.
+        if (vblankConnection.has_value() && vblankConnection->isOnDisplay())
+            return;
+       #endif
+
         renderThread->triggerRepaint();
     }
 
@@ -374,9 +395,9 @@ public:
 
         const auto stateToUse = state.fetch_and (StateFlags::persistent);
 
-       #if JUCE_MAC
-        // On macOS, we use a display link callback to trigger repaints, rather than
-        // letting them run at full throttle
+       #if JUCE_MAC || JUCE_WINDOWS
+        // On macOS and Windows, repaints are triggered from a display link or vblank
+        // thread, rather than letting them run at full throttle
         const auto noAutomaticRepaint = true;
        #else
         const auto noAutomaticRepaint = ! context.continuousRepaint;
@@ -528,6 +549,11 @@ public:
 
                 invalidateAll();
             });
+
+           #if JUCE_WINDOWS
+            if (vblankConnection.has_value())
+                vblankConnection->displayMayHaveChanged();
+           #endif
         }
     }
 
@@ -686,7 +712,7 @@ public:
         const auto currentViewportArea = areaAndScale.get().area;
         glViewport (0, 0, currentViewportArea.getWidth(), currentViewportArea.getHeight());
 
-        nativeContext->setSwapInterval (1);
+        nativeContext->setSwapInterval (getDefaultSwapInterval (context));
 
         context.actualAPI = OpenGLHelpers::isOpenGLES() ? OpenGLAPI::openGLES : OpenGLAPI::openGL;
         context.actualVersion = getOpenGLVersion();
@@ -934,7 +960,18 @@ public:
         } };
     };
 
-    void refreshDisplayLinkConnection()
+    static int getDefaultSwapInterval ([[maybe_unused]] const OpenGLContext& c) noexcept
+    {
+       #if JUCE_WINDOWS
+        // When continuously repainting, frames are paced by the vblank connection, so the
+        // swap must not block
+        return c.continuousRepaint ? 0 : 1;
+       #else
+        return 1;
+       #endif
+    }
+
+    void refreshVBlankConnection()
     {
        #if JUCE_MAC
         if (context.continuousRepaint)
@@ -952,8 +989,29 @@ public:
         {
             connection.reset();
         }
+       #elif JUCE_WINDOWS
+        if (context.continuousRepaint && nativeContext != nullptr)
+        {
+            if (! vblankConnection.has_value())
+                vblankConnection.emplace (nativeContext->getNativeHandle(), [this] (double) { vblankCallback(); });
+        }
+        else
+        {
+            vblankConnection.reset();
+        }
        #endif
     }
+
+   #if JUCE_WINDOWS
+    void vblankCallback()
+    {
+        if (IsIconic (GetAncestor (nativeContext->getNativeHandle(), GA_ROOT)))
+            return;
+
+        state |= StateFlags::pendingRender;
+        renderThread->triggerRepaint();
+    }
+   #endif
 
     //==============================================================================
     class BufferSwapper final : private AsyncUpdater
@@ -1108,6 +1166,10 @@ public:
 
    #if JUCE_IOS
     iOSBackgroundProcessCheck backgroundProcessCheck;
+   #endif
+
+   #if JUCE_WINDOWS
+    std::optional<VBlankConnection> vblankConnection;
    #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CachedImage)
@@ -1308,9 +1370,20 @@ void OpenGLContext::setContinuousRepainting (bool shouldContinuouslyRepaint) noe
         detach();
         attachment.reset (new Attachment (*this, *component));
     }
+   #endif
 
+   #if JUCE_MAC || JUCE_WINDOWS
     if (auto* cachedImage = getCachedImage())
-        cachedImage->refreshDisplayLinkConnection();
+    {
+        cachedImage->refreshVBlankConnection();
+
+       #if JUCE_WINDOWS
+        executeOnGLThread ([interval = CachedImage::getDefaultSwapInterval (*this)] (OpenGLContext& c)
+        {
+            c.setSwapInterval (interval);
+        }, false);
+       #endif
+    }
    #endif
 
     triggerRepaint();

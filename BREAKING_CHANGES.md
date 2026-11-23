@@ -4,6 +4,35 @@
 
 ## Change
 
+On Windows, an OpenGLContext with continuous repainting enabled now renders
+one frame per vertical blank of the display showing it, with the swap interval
+set to 0, rather than letting SwapBuffers block with a swap interval of 1.
+Calling setContinuousRepainting() now resets the swap interval to the default
+for the new mode.
+
+**Possible Issues**
+
+getSwapInterval() returns 0 rather than 1 for such contexts, and a swap
+interval set explicitly with setSwapInterval() is overridden when
+setContinuousRepainting() is called afterwards.
+
+**Workaround**
+
+Call setSwapInterval() after setContinuousRepainting() if a different interval
+is required.
+
+**Rationale**
+
+Some OpenGL drivers hold a lock while SwapBuffers waits for the next vertical
+blank, and every window operation in the process waits on the same lock, so a
+continuously repainting context could delay the creation of windows such as
+popup menus by several frames. Pacing frames from the display's vertical
+blank, as is already done on macOS, keeps the frame rate the same without
+blocking in the driver.
+
+
+## Change
+
 AudioFormatReader::readSamples() has been deprecated and is no longer pure
 virtual. Subclasses should override the new AudioFormatReader::readSampleData()
 instead, which receives a ChannelsSlice that takes care of converting the
