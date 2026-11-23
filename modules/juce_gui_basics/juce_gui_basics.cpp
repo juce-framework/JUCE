@@ -216,6 +216,7 @@
  #include "native/juce_Direct2DHwndContext_windows.cpp"
  #include "native/juce_WindowsHooks_windows.h"
  #include "native/juce_WindowUtils_windows.cpp"
+ #include "native/juce_VBlankConnection_windows.h"
  #include "native/juce_VBlankConnection_windows.cpp"
  #include "native/juce_Windowing_windows.cpp"
  #include "native/juce_WindowsHooks_windows.cpp"

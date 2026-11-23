@@ -35,234 +35,198 @@
 namespace juce
 {
 
-class VBlankThread : private Thread,
-                     private AsyncUpdater
+struct VBlankConnection::Impl
+{
+    Impl (HWND windowHandle, std::function<void (double)> callback)
+        : hwnd (windowHandle), vblankThreadCallback (std::move (callback)) {}
+
+    const HWND hwnd;
+    const std::function<void (double)> vblankThreadCallback;
+};
+
+static HMONITOR getMonitorFromOutput (ComSmartPtr<IDXGIOutput> output)
+{
+    if (output == nullptr)
+        return nullptr;
+
+    DXGI_OUTPUT_DESC desc = {};
+    return (FAILED (output->GetDesc (&desc)) || ! desc.AttachedToDesktop)
+               ? nullptr
+               : desc.Monitor;
+}
+
+class VBlankSource final : private Thread
 {
 public:
-    using VBlankListener = ComponentPeer::VBlankListener;
-
-    VBlankThread (ComSmartPtr<IDXGIOutput> out,
-                  HMONITOR mon,
-                  VBlankListener& listener)
+    VBlankSource (ComSmartPtr<IDXGIOutput> out, HMONITOR mon)
         : Thread (SystemStats::getJUCEVersion() + ": VBlankThread"),
           output (out),
-          monitor (mon)
+          monitor (mon),
+          nominalPeriodMs (getNominalPeriodMs (mon))
     {
-        listeners.push_back (listener);
         startThread (Priority::highest);
     }
 
-    ~VBlankThread() override
+    ~VBlankSource() override
     {
-        cancelPendingUpdate();
-
-        state |= flagExit;
-
         stopThread (-1);
     }
 
-    void updateMonitor()
+    bool updateMonitor()
     {
+        if (output == nullptr)
+            return false;
+
         monitor = getMonitorFromOutput (output);
+
+        if (monitor == nullptr)
+            return false;
+
+        nominalPeriodMs = getNominalPeriodMs (monitor);
+        return true;
     }
 
     HMONITOR getMonitor() const noexcept { return monitor; }
 
-    void addListener (VBlankListener& listener)
-    {
-        listeners.push_back (listener);
-    }
+    void add    (VBlankConnection::Impl& connection) { connections.add    (connection); }
+    void remove (VBlankConnection::Impl& connection) { connections.remove (connection); }
 
-    bool removeListener (const VBlankListener& listener)
-    {
-        auto it = std::find_if (listeners.cbegin(),
-                                listeners.cend(),
-                                [&listener] (const auto& l) { return &(l.get()) == &listener; });
-
-        if (it != listeners.cend())
-        {
-            listeners.erase (it);
-            return true;
-        }
-
-        return false;
-    }
-
-    bool hasNoListeners() const noexcept
-    {
-        return listeners.empty();
-    }
-
-    bool hasListener (const VBlankListener& listener) const noexcept
-    {
-        return std::any_of (listeners.cbegin(),
-                            listeners.cend(),
-                            [&listener] (const auto& l) { return &(l.get()) == &listener; });
-    }
-
-    static HMONITOR getMonitorFromOutput (ComSmartPtr<IDXGIOutput> output)
-    {
-        if (output == nullptr)
-            return nullptr;
-
-        DXGI_OUTPUT_DESC desc = {};
-        return (FAILED (output->GetDesc (&desc)) || ! desc.AttachedToDesktop)
-                   ? nullptr
-                   : desc.Monitor;
-    }
+    bool contains (VBlankConnection::Impl& connection) const { return connections.contains (&connection); }
+    bool isEmpty() const { return connections.isEmpty(); }
 
 private:
-    //==============================================================================
+    static double getNominalPeriodMs (HMONITOR monitor)
+    {
+        const auto displayFrequency = std::invoke ([&]
+        {
+            if (monitor == nullptr)
+                return defaultDisplayFrequency;
+
+            MONITORINFOEXW info = {};
+            info.cbSize = sizeof (info);
+
+            DEVMODEW mode = {};
+            mode.dmSize = sizeof (mode);
+
+            // A frequency of 0 or 1 means "hardware default", so can't be used
+            if (GetMonitorInfoW (monitor, &info)
+                && EnumDisplaySettingsW (info.szDevice, ENUM_CURRENT_SETTINGS, &mode)
+                && mode.dmDisplayFrequency > 1)
+            {
+                return (double) mode.dmDisplayFrequency;
+            }
+
+            return defaultDisplayFrequency;
+        });
+
+        return 1000.0 / displayFrequency;
+    }
+
     void run() override
     {
-        for (;;)
+        while (! threadShouldExit())
         {
-            if (output->WaitForVBlank() == S_OK)
+            const auto waitSucceeded = output != nullptr && output->WaitForVBlank() == S_OK;
+
+            const auto period = nominalPeriodMs.load();
+            const auto previous = lastVBlankEventMs;
+
+            const auto eventTimeMs = std::invoke ([&]
             {
+                // WaitForVBlank fails, or returns immediately, when the output can't be waited on:
+                // in remote sessions, with the display powered off, and on some driver and OS
+                // combinations even with a display attached. Rather than spinning, use a timer at
+                // the display's nominal rate. DwmFlush() is not an alternative as it can block for
+                // hundreds of milliseconds when the compositor is idle.
                 const auto now = Time::getMillisecondCounterHiRes();
 
-                if (now - lastVBlankEvent.exchange (now) < 1.0)
-                    sleep (1);
+                if (waitSucceeded && period * 0.5 <= now - previous)
+                    return now;
 
-                const auto stateToRead = state.fetch_or (flagPaintPending);
+                // Each event is due one period after the previous event's time, not one period
+                // after the thread woke up to deliver it. A sleep always overshoots a little, so
+                // measuring from the wake-up time would add that overshoot to every period.
+                // Stamping the event with the time it was due keeps the long-run rate exact as a
+                // late wake-up just shortens the next sleep.
+                const auto target = previous + period;
 
-                if ((stateToRead & flagExit) != 0)
-                    return;
+                // Restart the schedule if we're more than one period late.
+                if (period <= now - target)
+                    return now;
 
-                if ((stateToRead & flagPaintPending) != 0)
-                    continue;
+                sleepUntil (target);
+                return target;
+            });
 
-                triggerAsyncUpdate();
-            }
-            else
-            {
-                sleep (1);
-            }
+            lastVBlankEventMs = eventTimeMs;
+            connections.call ([&] (VBlankConnection::Impl& c) { c.vblankThreadCallback (eventTimeMs / 1000.0); });
         }
     }
 
-    void handleAsyncUpdate() override
+    static void sleepUntil (double targetMs)
     {
-        const auto timestampSec = lastVBlankEvent / 1000.0;
-
-        for (auto& listener : listeners)
-            listener.get().onVBlank (timestampSec);
-
-        state &= ~flagPaintPending;
+        if (const auto remainingMs = targetMs - Time::getMillisecondCounterHiRes(); 0.0 < remainingMs)
+            std::this_thread::sleep_for (std::chrono::duration<double, std::milli> { remainingMs });
     }
-
-    enum Flags
-    {
-        flagExit = 1 << 0,
-        flagPaintPending = 1 << 1,
-    };
 
     //==============================================================================
     ComSmartPtr<IDXGIOutput> output;
     HMONITOR monitor = nullptr;
-    std::vector<std::reference_wrapper<VBlankListener>> listeners;
+    ThreadSafeListenerList<VBlankConnection::Impl> connections;
+    static constexpr auto defaultDisplayFrequency = 60.0;
+    std::atomic<double> nominalPeriodMs { 1000.0 / defaultDisplayFrequency };
+    double lastVBlankEventMs = 0.0;
 
-    std::atomic<double> lastVBlankEvent{};
-    std::atomic<int> state{};
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VBlankThread)
-    JUCE_DECLARE_NON_MOVEABLE (VBlankThread)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VBlankSource)
+    JUCE_DECLARE_NON_MOVEABLE (VBlankSource)
 };
 
 //==============================================================================
 class VBlankDispatcher final : public DeletedAtShutdown
 {
 public:
-    void updateDisplay (ComponentPeer::VBlankListener& listener, HMONITOR monitor)
+    void add (VBlankConnection::Impl& connection)
     {
-        if (monitor == nullptr)
-        {
-            removeListener (listener);
-            return;
-        }
-
-        auto threadWithListener = threads.end();
-        auto threadWithMonitor  = threads.end();
-
-        for (auto it = threads.begin(); it != threads.end(); ++it)
-        {
-            if ((*it)->hasListener (listener))
-                threadWithListener = it;
-
-            if ((*it)->getMonitor() == monitor)
-                threadWithMonitor = it;
-
-            if (threadWithListener != threads.end()
-                && threadWithMonitor != threads.end())
-            {
-                if (threadWithListener == threadWithMonitor)
-                    return;
-
-                (*threadWithMonitor)->addListener (listener);
-
-                // This may invalidate iterators, so be careful!
-                removeListener (threadWithListener, listener);
-                return;
-            }
-        }
-
-        if (threadWithMonitor != threads.end())
-        {
-            (*threadWithMonitor)->addListener (listener);
-            return;
-        }
-
-        if (threadWithListener != threads.end())
-            removeListener (threadWithListener, listener);
-
-        for (const auto& adapter : directX->adapters.getAdapterArray())
-        {
-            for (UINT i = 0;; ++i)
-            {
-                ComSmartPtr<IDXGIOutput> output;
-                const auto result = adapter->dxgiAdapter->EnumOutputs (i, output.resetAndGetPointerAddress());
-
-                if (result == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE)
-                    break;
-
-                if (result == DXGI_ERROR_NOT_FOUND)
-                    break;
-
-                if (VBlankThread::getMonitorFromOutput (output) != monitor)
-                    continue;
-
-                threads.emplace_back (std::make_unique<VBlankThread> (output, monitor, listener));
-                break;
-            }
-        }
+        connections.push_back (&connection);
+        attach (connection);
     }
 
-    void removeListener (const ComponentPeer::VBlankListener& listener)
+    void remove (VBlankConnection::Impl& connection)
     {
-        for (auto it = threads.begin(); it != threads.end(); ++it)
-            if (removeListener (it, listener))
-                return;
+        detach (connection);
+        connections.erase (std::remove (connections.begin(), connections.end(), &connection),
+                           connections.end());
+    }
+
+    void update (VBlankConnection::Impl& connection)
+    {
+        attach (connection);
+    }
+
+    bool isAttached (VBlankConnection::Impl& connection) const
+    {
+        return std::any_of (sources.begin(),
+                            sources.end(),
+                            [&] (const auto& source) { return source->contains (connection); });
     }
 
     void reconfigureDisplays()
     {
         directX->adapters.updateAdapters();
 
-        for (auto& thread : threads)
-            thread->updateMonitor();
+        sources.erase (std::remove_if (sources.begin(),
+                                       sources.end(),
+                                       [] (const auto& source) { return ! source->updateMonitor(); }),
+                       sources.end());
 
-        threads.erase (std::remove_if (threads.begin(),
-                                       threads.end(),
-                                       [] (const auto& thread) { return thread->getMonitor() == nullptr; }),
-                       threads.end());
+        for (auto* connection : connections)
+            attach (*connection);
     }
 
     JUCE_DECLARE_SINGLETON_SINGLETHREADED_INLINE (VBlankDispatcher, false)
 
 private:
     //==============================================================================
-    using Threads = std::vector<std::unique_ptr<VBlankThread>>;
-
     VBlankDispatcher()
     {
         reconfigureDisplays();
@@ -270,31 +234,223 @@ private:
 
     ~VBlankDispatcher() override
     {
-        threads.clear();
+        sources.clear();
         clearSingletonInstance();
     }
 
-    // This may delete the corresponding thread and invalidate iterators,
-    // so be careful!
-    bool removeListener (Threads::iterator it, const ComponentPeer::VBlankListener& listener)
+    VBlankSource* findOrCreateSource (HMONITOR monitor)
     {
-        if ((*it)->removeListener (listener))
-        {
-            if ((*it)->hasNoListeners())
-                threads.erase (it);
+        if (monitor == nullptr)
+            return nullptr;
 
-            return true;
+        for (auto& source : sources)
+            if (source->getMonitor() == monitor)
+                return source.get();
+
+        for (const auto& adapter : directX->adapters.getAdapterArray())
+        {
+            for (UINT i = 0;; ++i)
+            {
+                ComSmartPtr<IDXGIOutput> output;
+
+                if (FAILED (adapter->dxgiAdapter->EnumOutputs (i, output.resetAndGetPointerAddress())))
+                    break;
+
+                if (getMonitorFromOutput (output) != monitor)
+                    continue;
+
+                sources.push_back (std::make_unique<VBlankSource> (output, monitor));
+                return sources.back().get();
+            }
         }
 
-        return false;
+        sources.push_back (std::make_unique<VBlankSource> (nullptr, monitor));
+        return sources.back().get();
+    }
+
+    void attach (VBlankConnection::Impl& connection)
+    {
+        const auto monitor = MonitorFromWindow (connection.hwnd, MONITOR_DEFAULTTONULL);
+
+        const auto current = std::find_if (sources.begin(),
+                                           sources.end(),
+                                           [&] (const auto& source) { return source->contains (connection); });
+
+        if (current != sources.end() && (*current)->getMonitor() == monitor)
+            return;
+
+        detach (connection);
+
+        if (auto* source = findOrCreateSource (monitor))
+            source->add (connection);
+    }
+
+    void detach (VBlankConnection::Impl& connection)
+    {
+        for (auto it = sources.begin(); it != sources.end(); ++it)
+        {
+            if ((*it)->contains (connection))
+            {
+                (*it)->remove (connection);
+
+                if ((*it)->isEmpty())
+                    sources.erase (it);
+
+                return;
+            }
+        }
     }
 
     //==============================================================================
-    Threads threads;
+    std::vector<std::unique_ptr<VBlankSource>> sources;
+    std::vector<VBlankConnection::Impl*> connections;
     SharedResourcePointer<DirectX> directX;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VBlankDispatcher)
     JUCE_DECLARE_NON_MOVEABLE (VBlankDispatcher)
 };
+
+//==============================================================================
+VBlankConnection::VBlankConnection (HWND windowHandle, std::function<void (double)> vblankThreadCallback)
+    : impl (std::make_unique<Impl> (windowHandle, std::move (vblankThreadCallback)))
+{
+    JUCE_ASSERT_MESSAGE_MANAGER_IS_LOCKED
+
+    // The connection needs a window to find its display, and has nothing to do without a callback
+    jassert (impl->hwnd != nullptr && impl->vblankThreadCallback != nullptr);
+
+    VBlankDispatcher::getInstance()->add (*impl);
+}
+
+VBlankConnection::~VBlankConnection()
+{
+    JUCE_ASSERT_MESSAGE_MANAGER_IS_LOCKED
+
+    if (auto* dispatcher = VBlankDispatcher::getInstanceWithoutCreating())
+        dispatcher->remove (*impl);
+}
+
+bool VBlankConnection::isOnDisplay() const
+{
+    JUCE_ASSERT_MESSAGE_MANAGER_IS_LOCKED
+
+    if (auto* dispatcher = VBlankDispatcher::getInstanceWithoutCreating())
+        return dispatcher->isAttached (*impl);
+
+    return false;
+}
+
+void VBlankConnection::displayMayHaveChanged()
+{
+    JUCE_ASSERT_MESSAGE_MANAGER_IS_LOCKED
+
+    if (auto* dispatcher = VBlankDispatcher::getInstanceWithoutCreating())
+        dispatcher->update (*impl);
+}
+
+//==============================================================================
+class VBlankMessageThreadConnection::Coalescer final : public DeletedAtShutdown
+{
+public:
+    void add    (VBlankMessageThreadConnection& c) { connections.add    (c); }
+    void remove (VBlankMessageThreadConnection& c) { connections.remove (c); }
+
+    void callListenersWithPendingVBlanks()
+    {
+        ++messageId;
+
+        auto anyCalled = true;
+
+        while (anyCalled)
+        {
+            anyCalled = false;
+
+            connections.call ([&] (VBlankMessageThreadConnection& c)
+            {
+                if (! c.wasCalledForMessage (messageId) && c.takePendingVBlank())
+                {
+                    c.callListener (messageId);
+                    anyCalled = true;
+                }
+            });
+        }
+
+        // A listener that has been called may have had another vblank arrive since. That vblank
+        // is dropped, along with the message posted for it. Posted messages are delivered before
+        // input, so if the message stayed in the queue, listeners that take longer than a frame
+        // would run back to back and input would never be handled.
+        connections.call ([&] (VBlankMessageThreadConnection& c)
+        {
+            if (c.wasCalledForMessage (messageId))
+                c.takePendingVBlank();
+        });
+    }
+
+    JUCE_DECLARE_SINGLETON_SINGLETHREADED_INLINE (Coalescer, false)
+
+private:
+    Coalescer() = default;
+
+    ~Coalescer() override
+    {
+        clearSingletonInstance();
+    }
+
+    ListenerList<VBlankMessageThreadConnection> connections;
+    uint64 messageId = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Coalescer)
+    JUCE_DECLARE_NON_MOVEABLE (Coalescer)
+};
+
+//==============================================================================
+VBlankMessageThreadConnection::VBlankMessageThreadConnection (HWND windowHandle, ComponentPeer::VBlankListener& listener)
+    : messageThreadListener (listener),
+      connection (windowHandle, [this] (double timestampSec)
+                                {
+                                    lastTimestampSec = timestampSec;
+                                    vblankPending = true;
+                                    triggerAsyncUpdate();
+                                })
+{
+    Coalescer::getInstance()->add (*this);
+}
+
+VBlankMessageThreadConnection::~VBlankMessageThreadConnection()
+{
+    JUCE_ASSERT_MESSAGE_MANAGER_IS_LOCKED
+
+    if (auto* coalescer = Coalescer::getInstanceWithoutCreating())
+        coalescer->remove (*this);
+}
+
+void VBlankMessageThreadConnection::displayMayHaveChanged()
+{
+    connection.displayMayHaveChanged();
+}
+
+void VBlankMessageThreadConnection::handleAsyncUpdate()
+{
+    if (auto* coalescer = Coalescer::getInstanceWithoutCreating())
+        coalescer->callListenersWithPendingVBlanks();
+}
+
+bool VBlankMessageThreadConnection::wasCalledForMessage (uint64 messageId) const
+{
+    return lastMessageId == messageId;
+}
+
+bool VBlankMessageThreadConnection::takePendingVBlank()
+{
+    // The message posted for the vblank has nothing left to deliver once the vblank is taken
+    cancelPendingUpdate();
+    return vblankPending.exchange (false);
+}
+
+void VBlankMessageThreadConnection::callListener (uint64 messageId)
+{
+    lastMessageId = messageId;
+    messageThreadListener.onVBlank (lastTimestampSec);
+}
 
 } // namespace juce
