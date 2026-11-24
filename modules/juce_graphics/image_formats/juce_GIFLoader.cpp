@@ -78,6 +78,9 @@ public:
                 imageWidth  = (int) ByteOrder::littleEndianShort (buf + 4);
                 imageHeight = (int) ByteOrder::littleEndianShort (buf + 6);
 
+                if (imageWidth == 0 || imageHeight == 0)
+                    break;
+
                 numColours = 2 << (buf[8] & 7);
 
                 if ((buf[8] & 0x80) != 0)
