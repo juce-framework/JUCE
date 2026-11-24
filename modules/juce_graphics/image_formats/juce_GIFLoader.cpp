@@ -337,7 +337,7 @@ private:
             buffer[0] = buffer [jmax (0, lastByteIndex - 2)];
             buffer[1] = buffer [jmax (0, lastByteIndex - 1)];
 
-            const int n = readDataBlock (buffer + 2);
+            const int n = jmax (0, readDataBlock (buffer + 2));
 
             if (n == 0)
                 finished = true;
