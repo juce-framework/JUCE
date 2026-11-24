@@ -1131,7 +1131,10 @@ auto Typeface::createSystemTypefaceFor (Span<const std::byte> data) -> Ptr
 
         Ptr cloneWithVariableSettings (Span<const FontVariableSetting> settings) const override
         {
-            return new CachingWrapper { getWrapped()->cloneWithVariableSettings (settings), cache };
+            if (auto cloned = getWrapped()->cloneWithVariableSettings (settings))
+                return new CachingWrapper { std::move (cloned), cache };
+
+            return {};
         }
 
     private:
@@ -1159,10 +1162,14 @@ auto Typeface::createSystemTypefaceFor (Span<const std::byte> data) -> Ptr
                             instanceName,
                             weak = std::weak_ptr<CachedTypefaces> (cache)]() -> Typeface::Ptr
             {
-                const auto cloned = x->cloneWithVariableSettings (x->getNamedInstanceConfiguration (instanceName));
+                auto cloned = x->cloneWithVariableSettings (x->getNamedInstanceConfiguration (instanceName));
+
+                // Cloning can fail on versions of Windows without DirectWrite3.
+                if (cloned == nullptr)
+                    cloned = x;
 
                 if (auto strong = weak.lock())
-                    return new CachingWrapper (cloned, strong);
+                    return new CachingWrapper (std::move (cloned), strong);
 
                 // This should never happen! This implies that the face records in the
                 // StoredMemoryFonts singleton somehow outlived all concrete typeface instances
@@ -1175,7 +1182,10 @@ auto Typeface::createSystemTypefaceFor (Span<const std::byte> data) -> Ptr
         std::shared_ptr<CachedTypefaces> cache;
     };
 
-    return new CachingWrapper { createFromDataImpl (data) };
+    if (auto loaded = createFromDataImpl (data))
+        return new CachingWrapper { std::move (loaded) };
+
+    return {};
 }
 
 //==============================================================================

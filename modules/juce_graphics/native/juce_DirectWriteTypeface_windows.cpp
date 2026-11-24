@@ -55,43 +55,52 @@ class WindowsDirectWriteTypeface final : public Typeface
 public:
     Ptr cloneWithVariableSettings (Span<const FontVariableSetting> settings) const override
     {
+        const auto registry = getNativeDetails()->getVariableRegistry();
+        auto sanitisedVariables = registry->sanitiseVariables (settings);
+
         ComSmartPtr<IDWriteFontFace5> fontFace5;
         ComSmartPtr<IDWriteFontResource> resource;
 
-        if (FAILED (dwFontFace->QueryInterface (fontFace5.resetAndGetPointerAddress()))
-            || FAILED (fontFace5->GetFontResource (resource.resetAndGetPointerAddress())))
+        const auto hasDirectWrite3 = SUCCEEDED (dwFontFace->QueryInterface (fontFace5.resetAndGetPointerAddress()))
+                                     && SUCCEEDED (fontFace5->GetFontResource (resource.resetAndGetPointerAddress()));
+
+        if (! hasDirectWrite3 && ! sanitisedVariables.empty())
         {
             // This version of Windows doesn't support DirectWrite3 (Windows 10 Build 16299).
             jassertfalse;
             return {};
         }
 
-        const auto registry = getNativeDetails()->getVariableRegistry();
-        auto sanitisedVariables = registry->sanitiseVariables (settings);
+        ComSmartPtr<IDWriteFontFace> configuredFontFace = dwFontFace;
 
-        std::vector<DWRITE_FONT_AXIS_VALUE> axes (sanitisedVariables.size());
-        std::transform (sanitisedVariables.begin(),
-                        sanitisedVariables.end(),
-                        axes.begin(),
-                        [] (FontVariableSetting var)
+        if (hasDirectWrite3)
         {
-            return DWRITE_FONT_AXIS_VALUE { (DWRITE_FONT_AXIS_TAG) ByteOrder::swap (var.tag.getTag()),
-                                            var.value };
-        });
+            std::vector<DWRITE_FONT_AXIS_VALUE> axes (sanitisedVariables.size());
+            std::transform (sanitisedVariables.begin(),
+                            sanitisedVariables.end(),
+                            axes.begin(),
+                            [] (FontVariableSetting var)
+            {
+                return DWRITE_FONT_AXIS_VALUE { (DWRITE_FONT_AXIS_TAG) ByteOrder::swap (var.tag.getTag()),
+                                                var.value };
+            });
 
-        ComSmartPtr<IDWriteFontFace5> configuredFontFace;
-        auto hr = resource->CreateFontFace (DWRITE_FONT_SIMULATIONS_NONE,
-                                            axes.data(),
-                                            (UINT32) axes.size(),
-                                            configuredFontFace.resetAndGetPointerAddress());
+            ComSmartPtr<IDWriteFontFace5> newFontFace;
+            auto hr = resource->CreateFontFace (DWRITE_FONT_SIMULATIONS_NONE,
+                                                axes.data(),
+                                                (UINT32) axes.size(),
+                                                newFontFace.resetAndGetPointerAddress());
 
-        if (FAILED (hr))
-            return {};
+            if (FAILED (hr))
+                return {};
+
+            configuredFontFace = newFontFace;
+        }
 
         HbFace hbFace { hb_directwrite_face_create (configuredFontFace), IncrementRef::no };
         HbFont font { hb_font_create (hbFace.get()), IncrementRef::no };
 
-        const auto dwMetrics = getDwriteMetrics (*fontFace5);
+        const auto dwMetrics = getDwriteMetrics (*configuredFontFace);
 
         return new WindowsDirectWriteTypeface (dwFont,
                                                configuredFontFace,
