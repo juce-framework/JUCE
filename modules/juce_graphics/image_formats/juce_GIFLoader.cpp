@@ -277,7 +277,13 @@ private:
 
             const int incode = code;
 
-            if (code >= maxCode)
+            // A code may only refer to an existing table entry, or to the one that it adds. Rejecting
+            // any other code keeps the prefix of each entry below the entry itself, so the loop below
+            // ends before the stack is full.
+            if (maxCode < code)
+                return -2;
+
+            if (code == maxCode)
             {
                 *sp++ = firstcode;
                 code = oldcode;
@@ -286,9 +292,6 @@ private:
             while (code >= clearCode)
             {
                 *sp++ = table[1][code];
-                if (code == table[0][code])
-                    return -2;
-
                 code = table[0][code];
             }
 
