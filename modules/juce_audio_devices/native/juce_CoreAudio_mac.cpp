@@ -2169,7 +2169,7 @@ private:
         {
             const std::scoped_lock lock { mutex };
 
-            JUCE_COREAUDIO_LOG ("Stoping device...");
+            JUCE_COREAUDIO_LOG ("Stopping device...");
 
             playbackHandler.stop();
 
