@@ -1430,6 +1430,19 @@ public:
     int getNumOverloads() const { return running ? numOverloads.load() : -1; }
 
 private:
+    static int getNumSamples (const AudioBufferList* buffers)
+    {
+        for (UInt32 i = 0; i < buffers->mNumberBuffers; ++i)
+        {
+            const auto& buffer = buffers->mBuffers[i];
+
+            if (buffer.mNumberChannels > 0)
+                return (int) (buffer.mDataByteSize / buffer.mNumberChannels / sizeof (float));
+        }
+
+        return 0;
+    }
+
     virtual void onError (const String& message) const
     {
         listener->audioDeviceProcessorError (message);
@@ -1448,19 +1461,19 @@ private:
                                     AudioBufferList* outOutputData,
                                     const AudioTimeStamp* inOutputTime)
     {
-        const auto numSamples = (int) std::invoke ([&]
-        {
-            const auto& buffer = inInputData->mNumberBuffers > 0 ? inInputData->mBuffers[0]
-                                                                 : outOutputData->mBuffers[0];
-
-            return (size_t) buffer.mDataByteSize / (size_t) buffer.mNumberChannels / sizeof (float);
-        });
-
         for (UInt32 i = 0; i < outOutputData->mNumberBuffers; ++i)
         {
             if (auto& buffer = outOutputData->mBuffers[i]; buffer.mData != nullptr)
                 zeromem (buffer.mData, buffer.mDataByteSize);
         }
+
+        const auto numSamples = std::max (getNumSamples (inInputData),
+                                          getNumSamples (outOutputData));
+
+        // There may be no channels, for example while the device is being
+        // reconfigured.
+        if (numSamples == 0)
+            return;
 
         const SpinLock::ScopedTryLockType lock { runningLock };
 
