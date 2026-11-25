@@ -72,8 +72,9 @@ static inline ARA::ARAInterfaceConfiguration createInterfaceConfig (const ARA::A
     On both platforms the onDelete function is used to release resources that ensure that the module
     providing the ARAFactory* remains loaded.
 */
+template <typename Deleter>
 static inline std::shared_ptr<const ARA::ARAFactory> getOrCreateARAFactory (const ARA::ARAFactory* ptr,
-                                                                            std::function<void()> onDelete)
+                                                                            Deleter&& onDelete)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
@@ -89,11 +90,14 @@ static inline std::shared_ptr<const ARA::ARAFactory> getOrCreateARAFactory (cons
 
     const auto interfaceConfig = createInterfaceConfig (ptr);
     ptr->initializeARAWithConfiguration (&interfaceConfig);
-    const auto obj = std::shared_ptr<const ARA::ARAFactory> (ptr, [deleter = std::move (onDelete)] (const ARA::ARAFactory* factory)
-                                                             {
-                                                                 factory->uninitializeARA();
-                                                                 deleter();
-                                                             });
+
+    auto release = [deleter = std::forward<Deleter> (onDelete)] (const ARA::ARAFactory* factory) mutable
+    {
+        factory->uninitializeARA();
+        deleter();
+    };
+
+    const auto obj = std::shared_ptr<const ARA::ARAFactory> (ptr, std::move (release));
     cachePtr = obj;
     return obj;
 }
