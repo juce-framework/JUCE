@@ -90,10 +90,16 @@ void VST3PluginFormatHeadless::createARAFactoryAsync (const PluginDescription& d
         return;
     }
 
-    const File file (description.fileOrIdentifier);
-    auto handle = RefCountedDllHandle::getHandle (file.getFullPathName());
+    for (const auto& file : getLibraryPaths (*this, description.fileOrIdentifier))
+    {
+        if (auto factory = ::juce::getARAFactory (RefCountedDllHandle::getHandle (file), description.name))
+        {
+            callback ({ ARAFactoryWrapper { std::move (factory) }, {} });
+            return;
+        }
+    }
 
-    callback ({ ARAFactoryWrapper { ::juce::getARAFactory (std::move (handle), description.name) }, {} });
+    callback ({});
 }
 
 void VST3PluginFormatHeadless::createPluginInstance (const PluginDescription& description,
