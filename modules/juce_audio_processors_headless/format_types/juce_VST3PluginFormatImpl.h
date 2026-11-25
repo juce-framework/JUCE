@@ -1342,6 +1342,11 @@ public:
         return handle != nullptr ? handle->getPluginFactory() : VSTComSmartPtr<IPluginFactory>{};
     }
 
+    RefCountedDllHandle::Ptr getDllHandle() const
+    {
+        return handle;
+    }
+
     Steinberg::int32 getClassIndex() const
     {
         return classIndex;
@@ -1442,14 +1447,22 @@ static void forEachARAFactory ([[maybe_unused]] IPluginFactory* pluginFactory, [
    #endif
 }
 
-static std::shared_ptr<const ARA::ARAFactory> getARAFactory ([[maybe_unused]] IPluginFactory* pluginFactory,
+static std::shared_ptr<const ARA::ARAFactory> getARAFactory ([[maybe_unused]] RefCountedDllHandle::Ptr dllHandle,
                                                              [[maybe_unused]] const String& pluginName)
 {
     std::shared_ptr<const ARA::ARAFactory> factory;
 
    #if JUCE_INTERNAL_HAS_ARA
-    forEachARAFactory (pluginFactory,
-                       [&pluginFactory, &pluginName, &factory] (const auto& pcClassInfo)
+    if (dllHandle == nullptr)
+        return {};
+
+    const auto pluginFactory = dllHandle->getPluginFactory();
+
+    if (pluginFactory == nullptr)
+        return {};
+
+    forEachARAFactory (pluginFactory.get(),
+                       [&dllHandle, &pluginFactory, &pluginName, &factory] (const auto& pcClassInfo)
                        {
                            if (compareWithString (pcClassInfo.name, pluginName) == 0)
                            {
@@ -1457,8 +1470,11 @@ static std::shared_ptr<const ARA::ARAFactory> getARAFactory ([[maybe_unused]] IP
                                if (pluginFactory->createInstance (pcClassInfo.cid, ARA::IMainFactory::iid, (void**) &source)
                                    == kResultOk)
                                {
-                                   factory = getOrCreateARAFactory (source->getFactory(),
-                                                                    [source]() { source->release(); });
+                                   factory = getOrCreateARAFactory (source->getFactory(), [source, dllHandle]() mutable
+                                   {
+                                       source->release();
+                                       dllHandle = nullptr;
+                                   });
                                    return false;
                                }
                                jassert (source == nullptr);
@@ -1473,7 +1489,7 @@ static std::shared_ptr<const ARA::ARAFactory> getARAFactory ([[maybe_unused]] IP
 
 static std::shared_ptr<const ARA::ARAFactory> getARAFactory (VST3ModuleHandle& module)
 {
-    return getARAFactory (module.getPluginFactory().get(), module.getName());
+    return getARAFactory (module.getDllHandle(), module.getName());
 }
 
 //==============================================================================
