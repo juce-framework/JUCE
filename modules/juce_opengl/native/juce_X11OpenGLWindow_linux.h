@@ -98,10 +98,10 @@ public:
         if (display == nullptr)
             return;
 
-        XWindowSystemUtilities::ScopedXLock xLock;
-
         EGLint nativeVisualId = 0;
         eglGetConfigAttrib (eglDisplay, eglConfig, EGL_NATIVE_VISUAL_ID, &nativeVisualId);
+
+        XWindowSystemUtilities::ScopedXLock xLock;
 
         const auto parentWindow = (Window) peer.getNativeHandle();
 

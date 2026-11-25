@@ -139,7 +139,6 @@ public:
         }
 
         std::unique_ptr<WaylandOpenGLSurface> waylandSurface;
-        std::optional<XWindowSystemUtilities::ScopedXLock> xLock;
         void* nativeDisplay = nullptr;
         ::Display* xDisplay = nullptr;
 
@@ -159,11 +158,18 @@ public:
             if (xDisplay == nullptr)
                 return;
 
-            xLock.emplace();
-            X11Symbols::getInstance()->xSync (xDisplay, False);
+            {
+                XWindowSystemUtilities::ScopedXLock xLock;
+                X11Symbols::getInstance()->xSync (xDisplay, False);
+            }
+
             nativeDisplay = xDisplay;
         }
 
+        // Calling this function with the XLock held was observed to cause a deadlock with the
+        // Nvidia driver, when another context was already rendering. It's likely that the
+        // driver is holding other locks during the render and also requires an XLock for this
+        // operation.
         eglDisplay = eglGetPlatformDisplay (*platformDisplayToken, nativeDisplay, nullptr);
 
         if (eglDisplay == nullDisplay)
@@ -184,8 +190,6 @@ public:
 
         if (! tryChooseConfig (cPixelFormat, optionalAttribs) && ! tryChooseConfig (cPixelFormat, {}))
             return;
-
-        xLock.reset();
 
         if (usesWayland)
         {
