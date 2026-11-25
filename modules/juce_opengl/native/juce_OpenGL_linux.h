@@ -162,10 +162,15 @@ public:
 
         display = XWindowSystem::getInstance()->getDisplay();
 
-        XWindowSystemUtilities::ScopedXLock xLock;
+        {
+            XWindowSystemUtilities::ScopedXLock xLock;
+            X11Symbols::getInstance()->xSync (display, False);
+        }
 
-        X11Symbols::getInstance()->xSync (display, False);
-
+        // Calling this function with the XLock held was observed to cause a deadlock with the
+        // Nvidia driver, when another context was already rendering. It's likely that the
+        // driver is holding other locks during the render and also requires an XLock for this
+        // operation.
         eglDisplay = eglGetPlatformDisplay (*platformDisplayToken, display, nullptr);
 
         if (eglDisplay == nullDisplay)
@@ -194,6 +199,8 @@ public:
         jassert (peer != nullptr);
 
         auto windowH = (Window) peer->getNativeHandle();
+
+        XWindowSystemUtilities::ScopedXLock xLock;
 
         auto [visual, depth] = std::invoke ([this, nativeVisualId]() -> std::tuple<Visual*, int>
         {
