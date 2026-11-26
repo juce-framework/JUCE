@@ -49,8 +49,8 @@ std::unique_ptr<Data, XFreeDeleter> makeXFreePtr (Data* raw) { return std::uniqu
 
 //==============================================================================
 // Defined in juce_Windowing_linux.cpp
-void juce_LinuxAddRepaintListener (ComponentPeer*, Component* dummy);
-void juce_LinuxRemoveRepaintListener (ComponentPeer*, Component* dummy);
+void juce_LinuxAddRepaintListener (ComponentPeer*, Component* substitute);
+void juce_LinuxRemoveRepaintListener (ComponentPeer*, Component* substitute);
 
 bool OpenGLHelpers::isOpenGLES()
 {
@@ -93,12 +93,82 @@ static constexpr EGLSurface nullSurface = EGL_NO_SURFACE;
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 //==============================================================================
+/*  Initialises the EGLDisplay that belongs to the X11 display, and terminates it when destroyed.
+
+    All NativeContexts share the same EGLDisplay so this should be held by a SharedResourcePointer.
+*/
+class InitialisedEGLDisplay final
+{
+public:
+    InitialisedEGLDisplay() = default;
+
+    ~InitialisedEGLDisplay()
+    {
+        if (display != nullDisplay)
+            eglTerminate (display);
+    }
+
+    /*  Returns nullDisplay if the display couldn't be initialised. */
+    EGLDisplay get() const noexcept    { return display; }
+
+private:
+    static EGLDisplay initialise()
+    {
+        const auto* ext = eglQueryString (nullDisplay, EGL_EXTENSIONS);
+
+        if (ext == nullptr)
+        {
+            // JUCE needs the EGL implementation to support at least the X11
+            // platform extension.
+            jassertfalse;
+            return nullDisplay;
+        }
+
+        const auto platformDisplayToken = std::invoke ([&]() -> std::optional<EGLenum>
+        {
+            if (strstr (ext, "EGL_KHR_platform_x11") != nullptr)
+                return EGL_PLATFORM_X11_KHR;
+
+            if (strstr (ext, "EGL_EXT_platform_x11") != nullptr)
+                return EGL_PLATFORM_X11_EXT;
+
+            return {};
+        });
+
+        if (! platformDisplayToken.has_value())
+        {
+            // At the moment JUCE can only create a GL context under X11.
+            // If this EGL implementation doesn't support X11, things would break
+            // when we tried to pass an X11 display/window/etc. into EGL functions.
+            jassertfalse;
+            return nullDisplay;
+        }
+
+        const auto result = eglGetPlatformDisplay (*platformDisplayToken,
+                                                   XWindowSystem::getInstance()->getDisplay(),
+                                                   nullptr);
+
+        if (result == nullDisplay)
+            return nullDisplay;
+
+        if (! eglInitialize (result, nullptr, nullptr))
+            return nullDisplay;
+
+        return result;
+    }
+
+    const EGLDisplay display = initialise();
+
+    JUCE_DECLARE_NON_COPYABLE (InitialisedEGLDisplay)
+};
+
+//==============================================================================
 class OpenGLContext::NativeContext
 {
 private:
-    struct DummyComponent  : public Component
+    struct SubstituteComponent  : public Component
     {
-        explicit DummyComponent (NativeContext& nativeParentContext)
+        explicit SubstituteComponent (NativeContext& nativeParentContext)
             : native (nativeParentContext)
         {
         }
@@ -125,62 +195,20 @@ public:
                    Profile profileIn)
         : component (comp),
           contextToShareWith (shareContext),
-          dummy (*this),
+          substitute (*this),
           api (apiIn),
           version (versionIn),
           profile (profileIn)
     {
-        const auto* ext = eglQueryString (nullDisplay, EGL_EXTENSIONS);
-
-        if (ext == nullptr)
-        {
-            // JUCE needs the EGL implementation to support at least the X11
-            // platform extension.
-            jassertfalse;
-            return;
-        }
-
-        const auto platformDisplayToken = std::invoke ([&]() -> std::optional<EGLenum>
-        {
-            if (strstr (ext, "EGL_KHR_platform_x11") != nullptr)
-                return EGL_PLATFORM_X11_KHR;
-
-            if (strstr (ext, "EGL_EXT_platform_x11") != nullptr)
-                return EGL_PLATFORM_X11_EXT;
-
-            return {};
-        });
-
-        if (! platformDisplayToken.has_value())
-        {
-            // At the moment JUCE can only create a GL context under X11.
-            // If this EGL implementation doesn't support X11, things would break
-            // when we tried to pass an X11 display/window/etc. into EGL functions.
-            jassertfalse;
-            return;
-        }
-
-        display = XWindowSystem::getInstance()->getDisplay();
-
-        {
-            XWindowSystemUtilities::ScopedXLock xLock;
-            X11Symbols::getInstance()->xSync (display, False);
-        }
-
-        // Calling this function with the XLock held was observed to cause a deadlock with the
-        // Nvidia driver, when another context was already rendering. It's likely that the
-        // driver is holding other locks during the render and also requires an XLock for this
-        // operation.
-        eglDisplay = eglGetPlatformDisplay (*platformDisplayToken, display, nullptr);
-
         if (eglDisplay == nullDisplay)
             return;
 
         {
-            EGLint major = 0, minor = 0;
-
-            if (! eglInitialize (eglDisplay, &major, &minor))
-                return;
+            // The xLock should be scoped tightly to where it's needed, and not be held when calling
+            // EGL functions. The EGL functions can potentially deadlock if the xLock is held, when
+            // using the Nvidia driver.
+            XWindowSystemUtilities::ScopedXLock xLock;
+            X11Symbols::getInstance()->xSync (display, False);
         }
 
         const EGLint optionalAttribs[]
@@ -249,7 +277,7 @@ public:
 
         X11Symbols::getInstance()->xSync (display, False);
 
-        juce_LinuxAddRepaintListener (peer, &dummy);
+        juce_LinuxAddRepaintListener (peer, &substitute);
 
         constructorDidComplete = true;
     }
@@ -259,12 +287,9 @@ public:
         eglSurface.reset();
         renderContext.reset();
 
-        if (eglDisplay != nullDisplay)
-            eglTerminate (eglDisplay);
-
         if (auto* peer = component.getPeer())
         {
-            juce_LinuxRemoveRepaintListener (peer, &dummy);
+            juce_LinuxRemoveRepaintListener (peer, &substitute);
 
             if (embeddedWindow != 0)
             {
@@ -419,7 +444,8 @@ private:
     CriticalSection mutex;
     Component& component;
 
-    EGLDisplay eglDisplay = nullDisplay;
+    SharedResourcePointer<InitialisedEGLDisplay> sharedEGLDisplay;
+    const EGLDisplay eglDisplay = sharedEGLDisplay->get();
     PtrEGLContext renderContext;
     PtrEGLSurface eglSurface;
 
@@ -432,9 +458,9 @@ private:
     void* contextToShareWith;
 
     OpenGLContext* context = nullptr;
-    DummyComponent dummy;
+    SubstituteComponent substitute;
 
-    ::Display* display = nullptr;
+    ::Display* display = XWindowSystem::getInstance()->getDisplay();
 
     API api{};
     Version version{};
