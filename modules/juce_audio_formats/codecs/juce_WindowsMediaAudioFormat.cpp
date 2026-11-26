@@ -175,15 +175,20 @@ public:
                                            startSampleInFile, numSamples, lengthInSamples);
 
         const auto stride = (int) (numChannels * sizeof (int16));
+        auto hasSought = false;
 
         while (numSamples > 0)
         {
             if (! bufferedRange.contains (startSampleInFile))
             {
-                const bool hasJumped = (startSampleInFile != bufferedRange.getEnd());
+                // Only one seek is made in each call, so that the blocks after it can be read in sequence
+                const bool hasJumped = ! hasSought && (startSampleInFile != bufferedRange.getEnd());
 
                 if (hasJumped)
+                {
+                    hasSought = true;
                     wmSyncReader->SetRange ((QWORD) (startSampleInFile * 10000000 / (int64) sampleRate), 0);
+                }
 
                 ComSmartPtr<INSSBuffer> sampleBuffer;
                 QWORD sampleTime, duration;
@@ -224,6 +229,24 @@ public:
                     return false;
                 }
             }
+
+            // After a seek, the decoder may resume from a block that doesn't hold the requested position
+            if (startSampleInFile < bufferedRange.getStart())
+            {
+                const auto numToClear = (int) jmin ((int64) numSamples, bufferedRange.getStart() - startSampleInFile);
+
+                for (int i = 0; i < numDestChannels; ++i)
+                    if (int* const targetChan = destSamples[i])
+                        zeromem (targetChan + startOffsetInDestBuffer, (size_t) numToClear * sizeof (int));
+
+                startSampleInFile += numToClear;
+                startOffsetInDestBuffer += numToClear;
+                numSamples -= numToClear;
+                continue;
+            }
+
+            if (bufferedRange.getEnd() <= startSampleInFile)
+                continue;
 
             auto offsetInBuffer = (int) (startSampleInFile - bufferedRange.getStart());
             auto* rawData = static_cast<const int16*> (addBytesToPointer (buffer.getData(), offsetInBuffer * stride));
