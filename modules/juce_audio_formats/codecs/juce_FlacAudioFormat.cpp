@@ -316,18 +316,17 @@ public:
 
             for (int i = 0; i < (int) numChannels; ++i)
             {
-                auto* src = buffer[i];
-                int n = i;
-
-                while (src == nullptr && n > 0)
-                    src = buffer [--n];
-
-                if (src != nullptr)
+                // A frame may hold fewer channels than the stream header declares
+                if (auto* src = buffer[i])
                 {
                     auto* dest = reinterpret_cast<int*> (reservoir.getWritePointer (i));
 
                     for (int j = 0; j < numSamples; ++j)
                         dest[j] = src[j] << bitsToShift;
+                }
+                else
+                {
+                    reservoir.clear (i, 0, numSamples);
                 }
             }
 
