@@ -37,8 +37,8 @@ namespace juce
 
 //==============================================================================
 // Defined in juce_Windowing_linux.cpp
-void juce_LinuxAddRepaintListener (ComponentPeer*, Component* dummy);
-void juce_LinuxRemoveRepaintListener (ComponentPeer*, Component* dummy);
+void juce_LinuxAddRepaintListener (ComponentPeer*, Component* substitute);
+void juce_LinuxRemoveRepaintListener (ComponentPeer*, Component* substitute);
 
 bool OpenGLHelpers::isOpenGLES()
 {
@@ -52,12 +52,56 @@ static constexpr EGLSurface nullSurface = EGL_NO_SURFACE;
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 //==============================================================================
+/*  Initialises the EGLDisplay that belongs to each native display, and terminates them all when
+    destroyed.
+
+    Calls to eglInitialize and eglTerminate are not counted, and all NativeContexts that use the
+    same native display share its EGLDisplay, so this should be held by a SharedResourcePointer.
+*/
+class InitialisedEGLDisplays final
+{
+public:
+    InitialisedEGLDisplays() = default;
+
+    ~InitialisedEGLDisplays()
+    {
+        for (const auto& item : displays)
+            eglTerminate (item.second);
+    }
+
+    /*  Returns nullDisplay if the display couldn't be initialised. */
+    EGLDisplay get (EGLenum platform, void* nativeDisplay)
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+
+        if (const auto iter = displays.find (nativeDisplay); iter != displays.end())
+            return iter->second;
+
+        const auto result = eglGetPlatformDisplay (platform, nativeDisplay, nullptr);
+
+        if (result == nullDisplay)
+            return nullDisplay;
+
+        if (! eglInitialize (result, nullptr, nullptr))
+            return nullDisplay;
+
+        displays.emplace (nativeDisplay, result);
+        return result;
+    }
+
+private:
+    std::map<void*, EGLDisplay> displays;
+
+    JUCE_DECLARE_NON_COPYABLE (InitialisedEGLDisplays)
+};
+
+//==============================================================================
 class OpenGLContext::NativeContext
 {
 private:
-    struct DummyComponent  : public Component
+    struct SubstituteComponent  : public Component
     {
-        explicit DummyComponent (NativeContext& nativeParentContext)
+        explicit SubstituteComponent (NativeContext& nativeParentContext)
             : native (nativeParentContext)
         {
         }
@@ -84,7 +128,7 @@ public:
                    Profile profileIn)
         : component (comp),
           contextToShareWith (shareContext),
-          dummy (*this),
+          substitute (*this),
           api (apiIn),
           version (versionIn),
           profile (profileIn)
@@ -159,6 +203,9 @@ public:
                 return;
 
             {
+                // The xLock should be scoped tightly to where it's needed, and not be held when
+                // calling EGL functions. The EGL functions can potentially deadlock if the xLock
+                // is held, when using the Nvidia driver.
                 XWindowSystemUtilities::ScopedXLock xLock;
                 X11Symbols::getInstance()->xSync (xDisplay, False);
             }
@@ -166,21 +213,10 @@ public:
             nativeDisplay = xDisplay;
         }
 
-        // Calling this function with the XLock held was observed to cause a deadlock with the
-        // Nvidia driver, when another context was already rendering. It's likely that the
-        // driver is holding other locks during the render and also requires an XLock for this
-        // operation.
-        eglDisplay = eglGetPlatformDisplay (*platformDisplayToken, nativeDisplay, nullptr);
+        eglDisplay = sharedEGLDisplays->get (*platformDisplayToken, nativeDisplay);
 
         if (eglDisplay == nullDisplay)
             return;
-
-        {
-            EGLint major = 0, minor = 0;
-
-            if (! eglInitialize (eglDisplay, &major, &minor))
-                return;
-        }
 
         const EGLint optionalAttribs[]
         {
@@ -207,7 +243,7 @@ public:
                 return;
         }
 
-        juce_LinuxAddRepaintListener (peer, &dummy);
+        juce_LinuxAddRepaintListener (peer, &substitute);
 
         constructorDidComplete = true;
     }
@@ -217,11 +253,8 @@ public:
         eglSurface.reset();
         renderContext.reset();
 
-        if (eglDisplay != nullDisplay)
-            eglTerminate (eglDisplay);
-
         if (auto* peer = component.getPeer())
-            juce_LinuxRemoveRepaintListener (peer, &dummy);
+            juce_LinuxRemoveRepaintListener (peer, &substitute);
     }
 
     InitResult initialiseOnRenderThread (OpenGLContext& c)
@@ -292,7 +325,7 @@ public:
 
         // Request a frame for the new size on the message thread.
         if (wayland->finishSwap())
-            dummy.postCommandMessage (0);
+            substitute.postCommandMessage (0);
     }
 
     void updateWindowPosition()
@@ -410,6 +443,7 @@ private:
     std::mutex waylandWindowMutex;
     Component& component;
 
+    SharedResourcePointer<InitialisedEGLDisplays> sharedEGLDisplays;
     EGLDisplay eglDisplay = nullDisplay;
     PtrEGLContext renderContext;
     PtrEGLSurface eglSurface;
@@ -421,7 +455,7 @@ private:
     void* contextToShareWith;
 
     OpenGLContext* context = nullptr;
-    DummyComponent dummy;
+    SubstituteComponent substitute;
 
     API api{};
     Version version{};
