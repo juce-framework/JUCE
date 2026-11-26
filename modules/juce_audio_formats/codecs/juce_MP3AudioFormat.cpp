@@ -3087,6 +3087,10 @@ private:
 
             if (result <= 0)
             {
+                // A frame may hold fewer channels than the first frame, which sets the channel count
+                if (stream.frame.numChannels < (int) numChannels)
+                    zeromem (decoded1, sizeof (decoded1));
+
                 decodedStart = 0;
                 decodedEnd = samplesDone;
                 return result == 0;
