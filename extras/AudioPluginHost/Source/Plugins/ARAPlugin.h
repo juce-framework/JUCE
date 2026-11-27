@@ -1190,9 +1190,12 @@ public:
                 if (auto* hostState = xml->getChildByName ("host"))
                 {
                     MemoryBlock m;
-                    m.fromBase64Encoding (hostState->getAllSubText());
-                    jassert (m.getSize() <= std::numeric_limits<int>::max());
-                    araHost.setStateInformation (m.getData(), (int) m.getSize());
+
+                    if (m.fromBase64Encoding (hostState->getAllSubText()))
+                    {
+                        jassert (m.getSize() <= std::numeric_limits<int>::max());
+                        araHost.setStateInformation (m.getData(), (int) m.getSize());
+                    }
                 }
 
                 if (auto* pluginState = xml->getChildByName ("plugin"))
@@ -1200,9 +1203,12 @@ public:
                     std::lock_guard<std::mutex> lock (innerMutex);
 
                     MemoryBlock m;
-                    m.fromBase64Encoding (pluginState->getAllSubText());
-                    jassert (m.getSize() <= std::numeric_limits<int>::max());
-                    inner->setStateInformation (m.getData(), (int) m.getSize());
+
+                    if (m.fromBase64Encoding (pluginState->getAllSubText()))
+                    {
+                        jassert (m.getSize() <= std::numeric_limits<int>::max());
+                        inner->setStateInformation (m.getData(), (int) m.getSize());
+                    }
                 }
             }
         }
