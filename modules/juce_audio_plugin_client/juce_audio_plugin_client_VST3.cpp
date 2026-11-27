@@ -2887,7 +2887,7 @@ public:
                 if (bytesRead <= 0 || (status != kResultTrue && ! detail::PluginUtilities::getHostType().isWavelab()))
                     break;
 
-                allData.write (buffer, static_cast<size_t> (bytesRead));
+                allData.write (buffer, (size_t) jmin (bytesRead, (Steinberg::int32) bytesPerBlock));
             }
         }
 
