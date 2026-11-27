@@ -3584,6 +3584,14 @@ public:
         if ((processSetup.symbolicSampleSize == Vst::kSample64) != pluginInstance->isUsingDoublePrecision())
             return kResultFalse;
 
+        // The AudioProcessor and the channel remapping buffers are prepared for blocks up to this size
+        if (! isPositiveAndNotGreaterThan ((int) data.numSamples, preparedBlockSize))
+        {
+            // If this is hit, the host is trying to process more samples than it told us to prepare
+            jassertfalse;
+            return kResultFalse;
+        }
+
         if (data.processContext != nullptr)
         {
             processContext = *data.processContext;
@@ -3797,6 +3805,7 @@ private:
 
         bufferMapper.updateFromProcessor (p);
         bufferMapper.prepare (bufferSize);
+        preparedBlockSize = jmax (0, bufferSize);
     }
 
     //==============================================================================
@@ -3873,6 +3882,7 @@ private:
 
     MidiBuffer midiBuffer;
     ClientBufferMapper bufferMapper;
+    int preparedBlockSize = 0;
 
     bool active = false;
 
