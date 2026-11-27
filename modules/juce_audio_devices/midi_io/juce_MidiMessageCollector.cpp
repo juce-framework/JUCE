@@ -79,6 +79,9 @@ void MidiMessageCollector::removeNextBlockOfMessages (MidiBuffer& destBuffer,
 
     jassert (numSamples > 0);
 
+    if (numSamples <= 0)
+        return;
+
     auto timeNow = Time::getMillisecondCounterHiRes();
     auto msElapsed = timeNow - lastCallbackTime;
 
