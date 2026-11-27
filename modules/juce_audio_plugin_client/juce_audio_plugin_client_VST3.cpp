@@ -4145,7 +4145,14 @@ struct JucePluginFactory final : public IPluginFactory3
         SharedResourcePointer<detail::MessageThread> messageThread;
        #endif
 
-        *obj = nullptr;
+        if (obj != nullptr)
+            *obj = nullptr;
+
+        if (obj == nullptr || cid == nullptr || sourceIid == nullptr)
+        {
+            jassertfalse; // The host you're running in has severe implementation issues!
+            return kInvalidArgument;
+        }
 
         TUID tuid;
         memcpy (tuid, sourceIid, sizeof (TUID));
@@ -4157,7 +4164,7 @@ struct JucePluginFactory final : public IPluginFactory3
         sourceFuid = tuid;
        #endif
 
-        if (cid == nullptr || sourceIid == nullptr || ! sourceFuid.isValid())
+        if (! sourceFuid.isValid())
         {
             jassertfalse; // The host you're running in has severe implementation issues!
             return kInvalidArgument;
