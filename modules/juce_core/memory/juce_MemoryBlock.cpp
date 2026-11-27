@@ -387,10 +387,22 @@ bool MemoryBlock::fromBase64Encoding (StringRef s)
         return false;
 
     auto numBytesNeeded = String (s.text, dot).getIntValue();
-
-    setSize ((size_t) numBytesNeeded, true);
-
     auto srcChars = dot + 1;
+
+    // Each character holds 6 bits, so the text can't describe more data than this
+    const auto maxNumBytes = (srcChars.length() * 6) / 8;
+
+    if (numBytesNeeded < 0)
+        return false;
+
+    // GCC 7 warns about a sign conversion if this cast is written inside the comparison below
+    const auto numBytes = (size_t) numBytesNeeded;
+
+    if (maxNumBytes < numBytes)
+        return false;
+
+    setSize (numBytes, true);
+
     int pos = 0;
 
     for (;;)
