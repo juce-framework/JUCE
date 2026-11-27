@@ -23,6 +23,20 @@
 namespace juce
 {
 
+#ifndef DOXYGEN
+namespace detail
+{
+    [[noreturn]] inline void failToAllocate()
+    {
+       #if JUCE_EXCEPTIONS_DISABLED
+        std::terminate();
+       #else
+        throw std::bad_alloc();
+       #endif
+    }
+}
+#endif
+
 #if ! (DOXYGEN || JUCE_EXCEPTIONS_DISABLED)
 namespace HeapBlockHelper
 {
