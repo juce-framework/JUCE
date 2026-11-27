@@ -219,6 +219,7 @@ private:
 
         HeapBlock<FloatType*> channels;
         Array<FloatType*> tempChannels;  // see note in processReplacing()
+        int tempChannelLength = 0;
         juce::AudioBuffer<FloatType> processTempBuffer;
     };
 
@@ -385,6 +386,15 @@ public:
             {
                 updateCallbackContextInfo();
 
+                // The host may supply more samples than the block size it declared
+                const auto tempChannelLength = jmax (blockSize * 2, numSamples);
+
+                if (tmpBuffers.tempChannelLength < tempChannelLength)
+                {
+                    deleteTempChannels (tmpBuffers);
+                    tmpBuffers.tempChannelLength = tempChannelLength;
+                }
+
                 int i;
                 for (i = 0; i < numOut; ++i)
                 {
@@ -411,7 +421,7 @@ public:
                         // buffers in this case..
                         if (bufferPointerReusedForOtherChannels || chan == nullptr)
                         {
-                            chan = new FloatType [(size_t) blockSize * 2];
+                            chan = new FloatType [(size_t) tmpBuffers.tempChannelLength];
                             tmpBuffers.tempChannels.set (i, chan);
                         }
                     }
