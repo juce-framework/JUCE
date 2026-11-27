@@ -1095,6 +1095,12 @@ public:
                                                     [[maybe_unused]] Vst::ParamID& resultID) override
     {
        #if JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS
+        if (! isPositiveAndBelow ((int) channel, (int) std::size (midiControllerToParameter))
+            || ! isPositiveAndBelow ((int) midiControllerNumber, (int) std::size (midiControllerToParameter[0])))
+        {
+            return kResultFalse;
+        }
+
         resultID = midiControllerToParameter[channel][midiControllerNumber];
         return kResultTrue; // Returning false makes some hosts stop asking for further MIDI Controller Assignments
        #else
@@ -4117,7 +4123,7 @@ struct JucePluginFactory final : public IPluginFactory3
 
     tresult PLUGIN_API getClassInfoUnicode (Steinberg::int32 index, PClassInfoW* info) override
     {
-        if (info != nullptr)
+        if (info != nullptr && isPositiveAndBelow (index, countClasses()))
         {
             memcpy (info, &getClassEntries()[static_cast<size_t> (index)].infoW, sizeof (PClassInfoW));
             return kResultOk;
@@ -4298,7 +4304,7 @@ private:
     template <class PClassInfoType>
     tresult PLUGIN_API getPClassInfo (Steinberg::int32 index, PClassInfoType* info)
     {
-        if (info != nullptr)
+        if (info != nullptr && isPositiveAndBelow (index, countClasses()))
         {
             zerostruct (*info);
             memcpy (info, (PClassInfoType*) &getClassEntries()[static_cast<size_t> (index)].info2, sizeof (PClassInfoType));
