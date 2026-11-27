@@ -259,7 +259,7 @@ public:
             auto byteOffsetOfNull = getByteOffsetOfEnd();
 
             preallocateBytes (byteOffsetOfNull + extraBytesNeeded);
-            CharPointerType (addBytesToPointer (text.getAddress(), (int) byteOffsetOfNull))
+            CharPointerType (addBytesToPointer (text.getAddress(), byteOffsetOfNull))
                 .writeWithCharLimit (startOfTextToAppend, (int) numChars);
         }
     }
@@ -287,7 +287,7 @@ public:
                 auto byteOffsetOfNull = getByteOffsetOfEnd();
 
                 preallocateBytes (byteOffsetOfNull + extraBytesNeeded);
-                CharPointerType (addBytesToPointer (text.getAddress(), (int) byteOffsetOfNull))
+                CharPointerType (addBytesToPointer (text.getAddress(), byteOffsetOfNull))
                     .writeWithCharLimit (textToAppend, (int) numChars);
             }
         }
