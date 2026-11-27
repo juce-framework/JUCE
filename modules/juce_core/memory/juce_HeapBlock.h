@@ -109,7 +109,7 @@ public:
     */
     template <typename SizeType, std::enable_if_t<std::is_convertible_v<SizeType, int>, int> = 0>
     explicit HeapBlock (SizeType numElements)
-        : data (mallocWrapper (static_cast<size_t> (numElements) * sizeof (ElementType)))
+        : data (mallocWrapper (getNumBytes (static_cast<size_t> (numElements), sizeof (ElementType))))
     {
     }
 
@@ -121,7 +121,7 @@ public:
     template <typename SizeType, std::enable_if_t<std::is_convertible_v<SizeType, int>, int> = 0>
     HeapBlock (SizeType numElements, bool initialiseToZero)
         : data (initialiseToZero ? callocWrapper (static_cast<size_t> (numElements), sizeof (ElementType))
-                                 : mallocWrapper (static_cast<size_t> (numElements) * sizeof (ElementType)))
+                                 : mallocWrapper (getNumBytes (static_cast<size_t> (numElements), sizeof (ElementType))))
     {
     }
 
@@ -249,7 +249,7 @@ public:
     void malloc (SizeType newNumElements, size_t elementSize = sizeof (ElementType))
     {
         std::free (std::exchange (data, nullptr));
-        data = mallocWrapper (static_cast<size_t> (newNumElements) * elementSize);
+        data = mallocWrapper (getNumBytes (static_cast<size_t> (newNumElements), elementSize));
     }
 
     /** Allocates a specified amount of memory and clears it.
@@ -271,7 +271,7 @@ public:
     {
         std::free (std::exchange (data, nullptr));
         data = initialiseToZero ? callocWrapper (static_cast<size_t> (newNumElements), sizeof (ElementType))
-                                : mallocWrapper (static_cast<size_t> (newNumElements) * sizeof (ElementType));
+                                : mallocWrapper (getNumBytes (static_cast<size_t> (newNumElements), sizeof (ElementType)));
     }
 
     /** Re-allocates a specified amount of memory.
@@ -282,7 +282,7 @@ public:
     template <typename SizeType>
     void realloc (SizeType newNumElements, size_t elementSize = sizeof (ElementType))
     {
-        data = reallocWrapper (data, static_cast<size_t> (newNumElements) * elementSize);
+        data = reallocWrapper (data, getNumBytes (static_cast<size_t> (newNumElements), elementSize));
     }
 
     /** Frees any currently-allocated data.
@@ -318,6 +318,8 @@ public:
 
 private:
     //==============================================================================
+    static constexpr auto unallocatableSize = std::numeric_limits<size_t>::max();
+
     // Calls to malloc, calloc and realloc with zero size have implementation-defined
     // behaviour where either nullptr or a non-null pointer is returned.
     template <typename Functor>
@@ -326,7 +328,8 @@ private:
         if (size == 0)
             return nullptr;
 
-        auto* memory = static_cast<ElementType*> (f());
+        // A number of bytes that doesn't fit in a size_t fails in the same way as an allocation
+        auto* memory = size == unallocatableSize ? nullptr : static_cast<ElementType*> (f());
 
        #if JUCE_EXCEPTIONS_DISABLED
         jassert (memory != nullptr); // without exceptions, you'll need to find a better way to handle this failure case.
@@ -337,6 +340,12 @@ private:
         return memory;
     }
 
+    static size_t getNumBytes (size_t numElements, size_t elementSize) noexcept
+    {
+        return elementSize != 0 && unallocatableSize / elementSize < numElements ? unallocatableSize
+                                                                                 : numElements * elementSize;
+    }
+
     static ElementType* mallocWrapper (size_t size)
     {
         return wrapper (size, [size] { return std::malloc (size); });
@@ -344,7 +353,7 @@ private:
 
     static ElementType* callocWrapper (size_t num, size_t size)
     {
-        return wrapper (num * size, [num, size] { return std::calloc (num, size); });
+        return wrapper (getNumBytes (num, size), [num, size] { return std::calloc (num, size); });
     }
 
     static ElementType* reallocWrapper (void* ptr, size_t newSize)
