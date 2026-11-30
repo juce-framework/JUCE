@@ -1548,13 +1548,13 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor (uint32_t index)
     return &descriptor;
 }
 
-static Optional<float> findScaleFactor (const LV2_URID_Map* symap, const LV2_Options_Option* options)
+static Optional<float> findScaleFactor (const LV2_URID_Map& symap, const LV2_Options_Option* options)
 {
-    if (options == nullptr || symap == nullptr)
+    if (options == nullptr)
         return {};
 
-    const lv2_shared::NumericAtomParser parser { *symap };
-    const auto scaleFactorUrid = symap->map (symap->handle, LV2_UI__scaleFactor);
+    const lv2_shared::NumericAtomParser parser { symap };
+    const auto scaleFactorUrid = symap.map (symap.handle, LV2_UI__scaleFactor);
     const auto* scaleFactorOption = findMatchingOption (options, scaleFactorUrid);
     return parser.parseNumericOption<float> (scaleFactorOption);
 }
@@ -1797,7 +1797,20 @@ LV2_SYMBOL_EXPORT const LV2UI_Descriptor* lv2ui_descriptor (uint32_t index)
             auto* resizeFeature = findMatchingFeatureData<const LV2UI_Resize*> (features, LV2_UI__resize);
 
             const auto* symap = findMatchingFeatureData<const LV2_URID_Map*>       (features, LV2_URID__map);
-            const auto scaleFactor = findScaleFactor (symap, findMatchingFeatureData<const LV2_Options_Option*> (features, LV2_OPTIONS__options));
+
+            if (symap == nullptr)
+            {
+                jassertfalse;
+                return nullptr;
+            }
+
+            if (widget == nullptr)
+            {
+                jassertfalse;
+                return nullptr;
+            }
+
+            const auto scaleFactor = findScaleFactor (*symap, findMatchingFeatureData<const LV2_Options_Option*> (features, LV2_OPTIONS__options));
 
             return new LV2UIInstance { pluginUri,
                                        bundlePath,
