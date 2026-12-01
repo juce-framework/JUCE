@@ -2329,12 +2329,6 @@ private:
             return names;
         }
 
-        int getNumChannels (PlaybackDirection direction)
-        {
-            const auto device = ioDevices[toUnderlyingType (direction)];
-            return device.isValid() ? device.getNumChannels (direction) : 0;
-        }
-
         void onError (const String& message) const final
         {
             playbackHandler.onError (message);
@@ -2404,7 +2398,6 @@ private:
         // The configurator must be declared after the playback handler, as it
         // may call back into this object, which then uses the playback handler.
         DeviceConfigurator deviceConfigurator { this, aggregateDevice, this };
-        DeviceSetup currentSetup { deviceConfigurator.getCurrentSetup() };
 
         // This must be the last member as it may call back into this object.
         std::vector<std::unique_ptr<PropertyListener>> onSubDeviceDied;
