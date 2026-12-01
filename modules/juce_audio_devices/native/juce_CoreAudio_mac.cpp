@@ -1022,7 +1022,7 @@ public:
             JUCE_COREAUDIO_LOG ("Failed to destroy aggregate device: ", getId());
     }
 
-    String getClockingDeviceUid() const
+    String getClockDeviceUid() const
     {
         const auto subDeviceSelector =
            #if JUCE_MAC_API_VERSION_CAN_BE_BUILT (12, 0)
@@ -1188,12 +1188,12 @@ public:
 
     void rebuild (const std::array<AudioDevice, 2>& ioDevices)
     {
-        clockingDevice = getClockingDevice (ioDevices[toUnderlyingType (PlaybackDirection::output)]);
+        clockDevice = getClockDevice (ioDevices[toUnderlyingType (PlaybackDirection::output)]);
 
-        if (! clockingDevice.isValid())
-            clockingDevice = getClockingDevice (ioDevices[toUnderlyingType (PlaybackDirection::input)]);
+        if (! clockDevice.isValid())
+            clockDevice = getClockDevice (ioDevices[toUnderlyingType (PlaybackDirection::input)]);
 
-        jassert (clockingDevice.isValid());
+        jassert (clockDevice.isValid());
 
         devices = {};
         channelMap = {};
@@ -1290,7 +1290,7 @@ private:
 
     ScopedCFDictionary toDictionary() const
     {
-        const auto clockingDeviceUid = clockingDevice.getUid();
+        const auto clockDeviceUid = clockDevice.getUid();
 
         ScopedCFArray subDevices;
 
@@ -1300,7 +1300,7 @@ private:
 
             ScopedCFDictionary subDevice;
             subDevice.setString (kAudioSubDeviceUIDKey, uid);
-            subDevice.setInt (kAudioSubDeviceDriftCompensationKey, uid != clockingDeviceUid);
+            subDevice.setInt (kAudioSubDeviceDriftCompensationKey, uid != clockDeviceUid);
             subDevice.setInt (kAudioSubDeviceDriftCompensationQualityKey,
                              #if JUCE_MAC_API_VERSION_CAN_BE_BUILT (14, 0)
                               kAudioAggregateDriftCompensationHighQuality);
@@ -1322,15 +1322,15 @@ private:
         ScopedCFDictionary description;
         description.setString (kAudioAggregateDeviceNameKey, name);
         description.setString (kAudioAggregateDeviceUIDKey, Uuid{}.toString());
-        description.setString (kAudioAggregateDeviceClockDeviceKey, clockingDeviceUid);
-        description.setString (subDeviceKey, clockingDeviceUid);
+        description.setString (kAudioAggregateDeviceClockDeviceKey, clockDeviceUid);
+        description.setString (subDeviceKey, clockDeviceUid);
         description.setInt (kAudioAggregateDeviceIsPrivateKey, ! JUCE_INTERNAL_COREAUDIO_PUBLIC_AGGREGATE_DEVICE);
         description.setArray (kAudioAggregateDeviceSubDeviceListKey, subDevices);
 
         return description;
     }
 
-    static AudioDevice getClockingDevice (AudioDevice device)
+    static AudioDevice getClockDevice (AudioDevice device)
     {
         if (! device.isValid())
             return {};
@@ -1340,7 +1340,7 @@ private:
 
         const AggregateAudioDevice aggregate { device.getId() };
 
-        if (const auto uid = aggregate.getClockingDeviceUid(); uid.isNotEmpty())
+        if (const auto uid = aggregate.getClockDeviceUid(); uid.isNotEmpty())
             return SystemObject{}.translateUidToDevice (uid);
 
         jassertfalse;
@@ -1348,7 +1348,7 @@ private:
     }
 
     String name;
-    AudioDevice clockingDevice;
+    AudioDevice clockDevice;
     UniqueArray<AudioDevice> devices;
     std::array<ChannelMap, 2> channelMap;
 };
