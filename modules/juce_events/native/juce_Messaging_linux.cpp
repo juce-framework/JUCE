@@ -193,8 +193,9 @@ public:
         getFunctionsToCallThisTime (callbackStorage);
 
         // CriticalSection should be available during the callback
-        for (auto& fn : callbackStorage)
-            (*fn)();
+        for (auto& weak : callbackStorage)
+            if (auto strong = weak.lock())
+                (*strong)();
 
         return ! callbackStorage.empty();
     }
@@ -239,6 +240,7 @@ public:
 
 private:
     using SharedCallback = std::shared_ptr<std::function<void()>>;
+    using WeakCallback = std::weak_ptr<std::function<void()>>;
 
     /*  Appends any functions that need to be called to the passed-in vector.
 
@@ -246,7 +248,7 @@ private:
         locking or racing in the event that the function attempts to register/deregister a
         new FD callback.
     */
-    void getFunctionsToCallThisTime (std::vector<SharedCallback>& functions)
+    void getFunctionsToCallThisTime (std::vector<WeakCallback>& functions)
     {
         const ScopedLock sl (lock);
 
@@ -281,7 +283,7 @@ private:
     CriticalSection lock;
 
     std::map<int, SharedCallback> callbacks;
-    std::vector<SharedCallback> callbackStorage;
+    std::vector<WeakCallback> callbackStorage;
     std::vector<pollfd> pfds;
 
     ListenerList<LinuxEventLoopInternal::Listener> listeners;
