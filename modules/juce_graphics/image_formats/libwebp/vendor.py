@@ -85,6 +85,16 @@ PATCHES = [
     ("src/dsp/cpu.h", 3,
      "(defined(_M_X64) || defined(_M_IX86))\n",
      "(defined(_M_X64) || defined(_M_IX86)) && !defined(_M_ARM64EC)\n"),
+    # The same goes for the x86 CPU detection, which additionally keys off
+    # __x86_64__. clang-cl defines that for ARM64EC too, but can't assemble the
+    # cpuid and xgetbv instructions there. With these out of the way ARM64EC
+    # uses the Arm CPU detection, matching the NEON paths selected in cpu.h.
+    ("src/dsp/cpu.c", 3,
+     "defined(__i386__) || defined(__x86_64__)",
+     "defined(__i386__) || (defined(__x86_64__) && !defined(_M_ARM64EC))"),
+    ("src/dsp/cpu.c", 2,
+     "(defined(_M_X64) || defined(_M_IX86))",
+     "(defined(_M_X64) || defined(_M_IX86)) && !defined(_M_ARM64EC)"),
     # Upstream doesn't support GCC 7; two shims are all it takes.
     ("src/dsp/cpu.h", 1,
      "#undef WEBP_MSC_AVX2\n",
@@ -97,9 +107,10 @@ Version:  {version} ({ref})
 Vendored by vendor.py in this directory; rerun it to update. It copies the
 files upstream compiles into libwebp and libsharpyuv on x86 and Arm and every
 header reachable from them, rewrites their includes as paths relative to the
-JUCE modules directory, and applies two fixes to src/dsp/cpu.h: one keeping
-the x86 SIMD paths off ARM64EC targets, and one shimming the AVX2 intrinsics
-missing from GCC before version 11.
+JUCE modules directory, and applies two fixes: one keeping the x86 SIMD paths
+in src/dsp/cpu.h and the x86 CPU detection in src/dsp/cpu.c off ARM64EC
+targets, and one shimming the AVX2 intrinsics missing from GCC before version
+11 in src/dsp/cpu.h.
 """
 
 

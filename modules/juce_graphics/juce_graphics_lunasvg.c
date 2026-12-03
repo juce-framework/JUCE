@@ -37,6 +37,13 @@
 #define JUCE_PLUTOVG_BUILD
 #define JUCE_PLUTOVG_BUILD_STATIC
 
+// stb_image selects its SSE2 code from _M_X64 / __x86_64__, which are also
+// defined for ARM64EC, where clang-cl can't compile the x86 intrinsics headers.
+// stb_image has no SIMD code enabled on ARM64 either.
+#if defined (_M_ARM64EC)
+ #define STBI_NO_SIMD
+#endif
+
 JUCE_BEGIN_IGNORE_WARNINGS_MSVC (4018 4100 4244 4267 4324 4389 4996 6011 6308 6387 6385 6386 6262 28182)
 JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wcast-align",
                                      "-Wfloat-conversion",

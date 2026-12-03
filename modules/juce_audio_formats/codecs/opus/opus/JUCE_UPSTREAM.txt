@@ -5,3 +5,6 @@ Vendored by vendor.py in the parent directory; rerun it to update. It copies
 the .c files the unity translation units compile and every header reachable
 from them, and rewrites their includes as paths relative to the including
 file.
+
+It also applies a fix to celt/float_cast.h that makes ARM64EC targets use the
+AArch64 float to int conversion instead of the SSE one.

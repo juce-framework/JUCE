@@ -67,7 +67,7 @@
 #include <xmmintrin.h>
 static OPUS_INLINE opus_int32 float2int(float x) {return _mm_cvt_ss2si(_mm_set_ss(x));}
 
-#elif (defined(_MSC_VER) && _MSC_VER >= 1400) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1))
+#elif (defined(_MSC_VER) && _MSC_VER >= 1400) && ((defined(_M_X64) && !defined(_M_ARM64EC)) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1))
 
         #include <xmmintrin.h>
         static OPUS_INLINE opus_int32 float2int(float value)
@@ -98,7 +98,7 @@ static OPUS_INLINE opus_int32 float2int(float x) {return _mm_cvt_ss2si(_mm_set_s
 
                 return intgr ;
         }
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(_M_ARM64EC)
 
         #include <arm_neon.h>
         static OPUS_INLINE opus_int32 float2int(float flt)
