@@ -931,6 +931,44 @@ struct SvgParserTests final : public UnitTest
             expect (Drawable::createFromImageFile (File()) == nullptr);
         });
 
+        testCase ("An embedded JPEG image is decoded", [this]
+        {
+            const Colour colour { (uint8) 200, (uint8) 100, (uint8) 50 };
+            Image source { Image::RGB, imageSize, imageSize, false };
+            source.clear (source.getBounds(), colour);
+
+            MemoryOutputStream jpeg;
+            expect (JPEGImageFormat{}.writeImageToStream (source, jpeg));
+
+            const auto svg = getSvgWithImage ("data:image/jpeg;base64," + Base64::toBase64 (jpeg.getData(), jpeg.getDataSize()));
+            const auto drawable = Drawable::createFromSVGString (svg);
+            const auto* drawableImage = drawable != nullptr ? findImage (*drawable) : nullptr;
+            expect (drawableImage != nullptr);
+
+            if (drawableImage == nullptr)
+                return;
+
+            const auto decoded = drawableImage->getImage();
+            expectEquals (decoded.getWidth(), imageSize);
+            expectEquals (decoded.getHeight(), imageSize);
+
+            // JPEG is lossy, and the result depends on which of the decoder's code paths the platform uses
+            constexpr auto tolerance = 4;
+
+            for (int y = 0; y < decoded.getHeight(); ++y)
+            {
+                for (int x = 0; x < decoded.getWidth(); ++x)
+                {
+                    const auto pixel = decoded.getPixelAt (x, y);
+
+                    expect (pixel.isOpaque());
+                    expectLessOrEqual (std::abs (pixel.getRed()   - colour.getRed()),   tolerance);
+                    expectLessOrEqual (std::abs (pixel.getGreen() - colour.getGreen()), tolerance);
+                    expectLessOrEqual (std::abs (pixel.getBlue()  - colour.getBlue()),  tolerance);
+                }
+            }
+        });
+
         testCase ("The first-of-type and last-of-type selectors match the first and last element of a type", [this]
         {
             const auto matched = Colours::red;
