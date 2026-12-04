@@ -1094,6 +1094,8 @@ private:
     }
 
     bool created{};
+
+    JUCE_DECLARE_NON_COPYABLE (AggregateAudioDevice)
 };
 
 //==============================================================================
@@ -1963,22 +1965,10 @@ private:
                                     private AsyncUpdater
     {
     public:
-        struct Listener
-        {
-            virtual ~Listener() = default;
-            virtual void audioDevicePropertyChanged() = 0;
-        };
-
         CoreAudioIODevice (const String& devName,
-                           std::array<AudioDevice, 2> ioDevicesIn,
-                           Listener* listener)
+                           std::array<AudioDevice, 2> ioDevicesIn)
             : AudioIODevice (devName, "CoreAudio"),
-              ioDevices (ioDevicesIn),
-              onAnyDevicePropertyChanged (aggregateDevice.createPropertyListener (kAudioDevicePropertyDeviceHasChanged, [&, listener]
-              {
-                  JUCE_COREAUDIO_LOG ("Device property change detected");
-                  listener->audioDevicePropertyChanged();
-              }))
+              ioDevices (std::move (ioDevicesIn))
         {
             if (getAvailableSampleRates().isEmpty())
                 lastError = TRANS ("No matching sample rates");
@@ -2000,6 +1990,11 @@ private:
         ~CoreAudioIODevice() override
         {
             cancelPendingUpdate();
+        }
+
+        AudioDevice getAggregateDevice() const
+        {
+            return aggregateDevice;
         }
 
         AudioDevice getCoreAudioDevice (PlaybackDirection direction) const
@@ -2395,14 +2390,12 @@ private:
         DeviceConfigurator deviceConfigurator { this, aggregateDevice, this };
         DeviceSetup currentSetup { deviceConfigurator.getCurrentSetup() };
 
-        // These must be the last members as they may call back into this object.
-        std::shared_ptr<PropertyListener> onAnyDevicePropertyChanged;
+        // This must be the last member as it may call back into this object.
         std::vector<std::shared_ptr<PropertyListener>> onSubDeviceDied;
     };
 
 public:
     class CoreAudioIODeviceType final : public AudioIODeviceType,
-                                        public CoreAudioIODevice::Listener,
                                         private AsyncUpdater
     {
     public:
@@ -2450,6 +2443,14 @@ public:
             devices = {};
             deviceNames = {};
             deviceListeners.clear();
+
+            // Destroying an aggregate device changes the device list, which
+            // triggers a rescan, so this is where listeners for aggregate
+            // devices that no longer exist are removed.
+            devicePropertyChangedListeners.erase (std::remove_if (devicePropertyChangedListeners.begin(),
+                                                                  devicePropertyChangedListeners.end(),
+                                                                  [] (const auto& entry) { return ! entry.device.isAlive(); }),
+                                                  devicePropertyChangedListeners.end());
 
             for (auto audioDevice : SystemObject{}.getAudioDevices())
             {
@@ -2528,13 +2529,17 @@ public:
             const auto deviceName = outputDeviceName.isEmpty() ? inputDeviceName
                                                                : outputDeviceName;
 
-            return std::make_unique<CoreAudioIODevice> (deviceName, std::array { inputDevice, outputDevice }, this)
-                .release();
-        }
+            auto device = std::make_unique<CoreAudioIODevice> (deviceName, std::array { inputDevice, outputDevice });
+            auto aggregateDevice = device->getAggregateDevice();
+            auto listener = aggregateDevice.createPropertyListener (kAudioDevicePropertyDeviceHasChanged, [this]
+            {
+                JUCE_COREAUDIO_LOG ("Device property change detected");
+                triggerAsyncUpdate();
+            });
 
-        void audioDevicePropertyChanged() final
-        {
-            triggerAsyncUpdate();
+            devicePropertyChangedListeners.push_back ({ aggregateDevice, std::move (listener) });
+
+            return device.release();
         }
 
     private:
@@ -2557,6 +2562,12 @@ public:
             return -1;
         }
 
+        struct AggregateDeviceListener
+        {
+            AudioDevice device;
+            std::shared_ptr<PropertyListener> listener;
+        };
+
         bool hasScanned = false;
         std::atomic<bool> needsRescan = false;
         std::array<StringArray, 2> deviceNames;
@@ -2568,6 +2579,7 @@ public:
             needsRescan = true;
             triggerAsyncUpdate();
         });
+        std::vector<AggregateDeviceListener> devicePropertyChangedListeners;
     };
 };
 
