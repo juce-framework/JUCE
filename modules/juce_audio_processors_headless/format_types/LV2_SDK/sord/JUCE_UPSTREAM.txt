@@ -6,3 +6,8 @@ config headers, have been removed. A handwritten sord_config.h is provided in
 the parent directory, alongside juce_lv2_config.h which defines the library
 version. Remember to update the versions in the config headers if you ever
 update the library versions.
+
+SORD_API in sord/sord.h and ZIX_API in src/zix/common.h are only defined when
+they are not defined already, as they are in current upstream.
+juce_lv2_config.h defines both as empty, so that the functions of the library
+are not exported from a binary built with -fvisibility=hidden.

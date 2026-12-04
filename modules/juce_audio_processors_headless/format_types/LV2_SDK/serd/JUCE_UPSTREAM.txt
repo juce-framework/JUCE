@@ -6,3 +6,8 @@ config headers, have been removed. A handwritten serd_config.h is provided in
 the parent directory, alongside juce_lv2_config.h which defines the library
 version. Remember to update the versions in the config headers if you ever
 update the library versions.
+
+SERD_API in serd/serd.h is only defined when it is not defined already, as it
+is in current upstream. juce_lv2_config.h defines it as empty, so that the
+functions of the library are not exported from a binary built with
+-fvisibility=hidden.

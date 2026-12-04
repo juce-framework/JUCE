@@ -121,9 +121,11 @@ extern "C" {
 #  endif
 # endif
 
-# if OP_GNUC_PREREQ(4,0)
-#  pragma GCC visibility push(default)
-# endif
+// JUCE CHANGE STARTS HERE
+/*The pragma that gave the declarations in this header default visibility has
+   been removed, along with the matching pop at the end of the header, as it
+   exported them from a binary that is built with hidden visibility.*/
+// JUCE CHANGE ENDS HERE
 
 typedef struct OpusHead          OpusHead;
 typedef struct OpusTags          OpusTags;
@@ -2139,10 +2141,6 @@ OP_WARN_UNUSED_RESULT int op_read_float_stereo(OggOpusFile *_of,
 
 /**@}*/
 /**@}*/
-
-# if OP_GNUC_PREREQ(4,0)
-#  pragma GCC visibility pop
-# endif
 
 # if defined(__cplusplus)
 }
