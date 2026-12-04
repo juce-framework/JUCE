@@ -48,6 +48,11 @@
  #define OPUS_BUILD 1
  #define USE_ALLOCA 1
 
+ // When OPUS_BUILD is defined libopus gives its public functions default
+ // visibility, which would export them from a binary that is built with
+ // hidden visibility.
+ #define OPUS_EXPORT
+
  // libopus requires that FLOAT_APPROX is defined when building with __FAST_MATH__
  #if defined (__FAST_MATH__) && ! defined (FLOAT_APPROX)
   #define FLOAT_APPROX 1

@@ -14,3 +14,8 @@ has been fixed.
 
 A leak of plugin classes when calling lilv_world_load_plugin_classes multiple
 times has been fixed.
+
+LILV_API in lilv/lilv.h and ZIX_API in src/zix/common.h are only defined when
+they are not defined already, as they are in current upstream.
+juce_lv2_config.h defines both as empty, so that the functions of the library
+are not exported from a binary built with -fvisibility=hidden.

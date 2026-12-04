@@ -30,14 +30,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#if defined(_WIN32) && !defined(SRATOM_STATIC) && defined(SRATOM_INTERNAL)
-#  define SRATOM_API __declspec(dllexport)
-#elif defined(_WIN32) && !defined(SRATOM_STATIC)
-#  define SRATOM_API __declspec(dllimport)
-#elif defined(__GNUC__)
-#  define SRATOM_API __attribute__((visibility("default")))
-#else
-#  define SRATOM_API
+#ifndef SRATOM_API
+#  if defined(_WIN32) && !defined(SRATOM_STATIC) && defined(SRATOM_INTERNAL)
+#    define SRATOM_API __declspec(dllexport)
+#  elif defined(_WIN32) && !defined(SRATOM_STATIC)
+#    define SRATOM_API __declspec(dllimport)
+#  elif defined(__GNUC__)
+#    define SRATOM_API __attribute__((visibility("default")))
+#  else
+#    define SRATOM_API
+#  endif
 #endif
 
 #ifdef __cplusplus

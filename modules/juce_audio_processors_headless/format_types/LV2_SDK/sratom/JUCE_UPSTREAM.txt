@@ -5,3 +5,8 @@ Files not strictly required to build the lilv library, including the generated
 config headers, have been removed. juce_lv2_config.h in the parent directory
 defines the library version. Remember to update the version there if you ever
 update the library version.
+
+SRATOM_API in sratom/sratom.h is only defined when it is not defined already.
+There is no upstream change for this. juce_lv2_config.h defines it as empty,
+so that the functions of the library are not exported from a binary built with
+-fvisibility=hidden.

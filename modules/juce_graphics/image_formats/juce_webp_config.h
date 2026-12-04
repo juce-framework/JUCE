@@ -40,6 +40,11 @@
  #define JUCE_INCLUDE_WEBPLIB_CODE 1
 #endif
 
+// Unless WEBP_EXTERN is already defined libwebp gives its public functions
+// default visibility, which would export them from a binary that is built
+// with hidden visibility.
+#define WEBP_EXTERN extern
+
 // libwebp includes <intrin.h> on x86 when _MSC_VER is defined. It is included
 // here under the same condition so that every libwebp translation unit sees it
 // before any SIMD target attribute is applied. Otherwise clang-cl would apply

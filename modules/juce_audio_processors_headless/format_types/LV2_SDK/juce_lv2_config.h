@@ -43,12 +43,15 @@
 #pragma once
 
 #define LILV_DYN_MANIFEST
-#define LILV_STATIC
-#define LV2_STATIC
-#define SERD_STATIC
-#define SORD_STATIC
-#define SRATOM_STATIC
-#define ZIX_STATIC
+
+// The libraries would otherwise mark their public functions as DLL imports on
+// Windows, and elsewhere give them default visibility, which would export them
+// from a binary that is built with hidden visibility.
+#define LILV_API
+#define SERD_API
+#define SORD_API
+#define SRATOM_API
+#define ZIX_API
 
 #define LILV_VERSION "0.24.12"
 #define SERD_VERSION "0.30.10"

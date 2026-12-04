@@ -5,3 +5,11 @@ Vendored by vendor.py in the parent directory; rerun it to update. It copies
 the .c files the unity translation units compile and every header reachable
 from them, and rewrites their includes as paths relative to the including
 file.
+
+include/opusfile.h also differs from upstream in one way:
+
+- The '#pragma GCC visibility push(default)' that surrounds its declarations
+  is removed, along with the matching pop. The place is marked with "JUCE
+  CHANGE STARTS HERE" and "JUCE CHANGE ENDS HERE" comments. With the pragma
+  every function of the library was exported from a binary built with
+  -fvisibility=hidden. There is no upstream change for this.
