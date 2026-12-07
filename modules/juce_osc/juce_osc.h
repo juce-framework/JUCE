@@ -35,7 +35,7 @@
 
   ID:                 juce_osc
   vendor:             juce
-  version:            7.0.14
+  version:            7.0.15
   name:               JUCE OSC classes
   description:        Open Sound Control implementation.
   website:            http://www.juce.com/juce
