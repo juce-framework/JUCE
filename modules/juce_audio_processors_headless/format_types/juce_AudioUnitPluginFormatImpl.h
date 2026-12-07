@@ -1339,7 +1339,16 @@ public:
                     return false;
 
                 if (! haveParameterList)
+                {
+                    // Some plug-ins publish their parameter list only once they
+                    // are initialised. The event listener was created with the
+                    // parameters known at instantiation, so it must be created
+                    // again to subscribe to the ones that have just appeared.
                     refreshParameterList();
+
+                    if (haveParameterList)
+                        createEventListener();
+                }
 
                 if (! syncBusLayouts (getBusesLayout(), true, ignore))
                 {
