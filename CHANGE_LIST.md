@@ -3,6 +3,15 @@
 This file lists the more notable headline features. For more detailed info
 about changes and bugfixes please see the git log and BREAKING_CHANGES.md.
 
+## Version 7.0.15
+
+  - Added protection against malformed GIF images
+  - Added protection against malformed FLAC, MP3, Vorbis and CAF files
+  - Added protection against invalid input from VST2, VST3, AU and LV2 hosts
+  - Added protection against invalid data from VST3 and LV2 plug-ins
+  - Added protection against ZipFile entries written through symbolic links
+  - Fixed overflows when handling very large strings, arrays and buffers
+
 ## Version 7.0.14
 
   - Fixed a crash reading AIFF and WAV files with malformed channel counts
