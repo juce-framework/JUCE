@@ -3,6 +3,21 @@
 This file lists the more notable headline features. For more detailed info
 about changes and bugfixes please see the git log and BREAKING_CHANGES.md.
 
+## Version 9.0.7
+
+  - Added protection against malformed GIF and SVG images
+  - Added protection against malformed FLAC, MP3, Vorbis, Opus and CAF files
+  - Added protection against invalid input from VST2, VST3, AU and LV2 hosts
+  - Added protection against invalid data from VST2, VST3 and LV2 plug-ins
+  - Added protection against ZipFile entries written through symbolic links
+  - Restricted the image files that an SVG document can load
+  - Fixed overflows when handling very large strings, arrays and buffers
+  - Fixed hangs and out-of-bounds reads when drawing dashed lines
+  - Fixed file URLs created from UNC paths
+  - Fixed some Direct2D graphics device removal issues
+  - Fixed the handling of Windows OpenGL DPI changes
+  - Fixed AU plug-ins notifying hosts of non-parameter state changes
+
 ## Version 9.0.6
 
   - Updated the bundled AAX SDK to 2.10
