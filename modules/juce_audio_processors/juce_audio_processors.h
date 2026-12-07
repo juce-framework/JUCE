@@ -44,7 +44,7 @@
 
   ID:                 juce_audio_processors
   vendor:             juce
-  version:            9.0.7
+  version:            9.0.8
   name:               JUCE audio processor classes
   description:        Classes for loading and playing VST, AU, LADSPA, or internally-generated audio processors.
   website:            http://www.juce.com/juce
