@@ -620,6 +620,14 @@ DECLARE_JNI_CLASS (AndroidUri, "android/net/Uri")
 #undef JNI_CLASS_MEMBERS
 
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
+ METHOD (create, "<init>", "(II)V") \
+ FIELD (width, "width", "I") \
+ FIELD (height, "height", "I") \
+
+DECLARE_JNI_CLASS (AndroidLayoutParams, "android/view/ViewGroup$LayoutParams")
+#undef JNI_CLASS_MEMBERS
+
+#define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
  METHOD (construct,                 "<init>",                    "(Landroid/content/Context;)V") \
  METHOD (layout,                    "layout",                    "(IIII)V") \
  METHOD (getLeft,                   "getLeft",                   "()I") \
