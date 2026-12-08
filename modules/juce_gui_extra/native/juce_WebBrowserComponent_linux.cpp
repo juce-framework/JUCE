@@ -968,7 +968,7 @@ public:
         auto& wk = *WebKitSymbols::getInstance();
 
         auto s = wk.juce_jsc_value_to_string (wk.juce_webkit_javascript_result_get_js_value (r));
-        CommandReceiver::sendCommand (outChannel, "invokeCallback", var (s));
+        CommandReceiver::sendCommand (outChannel, "invokeCallback", String { CharPointer_UTF8 { s } });
         wk.juce_g_free (s);
     }
 
@@ -1159,7 +1159,7 @@ public:
     String getURIStringForAction (WebKitNavigationAction* action)
     {
         auto* request = WebKitSymbols::getInstance()->juce_webkit_navigation_action_get_request (action);
-        return WebKitSymbols::getInstance()->juce_webkit_uri_request_get_uri (request);
+        return CharPointer_UTF8 { WebKitSymbols::getInstance()->juce_webkit_uri_request_get_uri (request) };
     }
 
     bool onNavigation (String frameName,
@@ -1206,7 +1206,7 @@ public:
 
         DynamicObject::Ptr params = new DynamicObject;
 
-        params->setProperty ("url", String (WebKitSymbols::getInstance()->juce_webkit_web_view_get_uri (webview)));
+        params->setProperty ("url", String { CharPointer_UTF8 { WebKitSymbols::getInstance()->juce_webkit_web_view_get_uri (webview) } });
         CommandReceiver::sendCommand (outChannel, "pageFinishedLoading", var (params.get()));
     }
 
@@ -1220,7 +1220,7 @@ public:
                 auto* navigationDecision = (WebKitNavigationPolicyDecision*) decision;
                 auto* frameName = WebKitSymbols::getInstance()->juce_webkit_navigation_policy_decision_get_frame_name (navigationDecision);
 
-                return onNavigation (String (frameName != nullptr ? frameName : ""),
+                return onNavigation (String { CharPointer_UTF8 { frameName != nullptr ? frameName : "" } },
                                      WebKitSymbols::getInstance()->juce_webkit_navigation_policy_decision_get_navigation_action (navigationDecision),
                                      decision);
             }
@@ -1230,7 +1230,7 @@ public:
                 auto* navigationDecision = (WebKitNavigationPolicyDecision*) decision;
                 auto* frameName = WebKitSymbols::getInstance()->juce_webkit_navigation_policy_decision_get_frame_name (navigationDecision);
 
-                return onNewWindow  (String (frameName != nullptr ? frameName : ""),
+                return onNewWindow  (String { CharPointer_UTF8 { frameName != nullptr ? frameName : "" } },
                                      WebKitSymbols::getInstance()->juce_webkit_navigation_policy_decision_get_navigation_action (navigationDecision),
                                      decision);
             }
@@ -1255,7 +1255,7 @@ public:
     {
         DynamicObject::Ptr params = new DynamicObject;
 
-        params->setProperty ("error", String (error != nullptr ? error->message : "unknown error"));
+        params->setProperty ("error", String { CharPointer_UTF8 { error != nullptr ? error->message : "unknown error" } });
         CommandReceiver::sendCommand (outChannel, "pageLoadHadNetworkError", var (params.get()));
     }
 
