@@ -121,6 +121,21 @@ private:
             // NB: Assuming a parent is always of ViewGroup type
             auto* env = getEnv();
 
+            // We use MATCH_PARENT as the default, but respect any layout params that
+            // were explicitly set on the view.
+            const LocalRef<jobject> currentParams { env->CallObjectMethod (view, AndroidView.getLayoutParams) };
+
+            if (currentParams == nullptr)
+            {
+                constexpr jint matchParent = -1;
+                const LocalRef<jobject> params { env->NewObject (AndroidLayoutParams,
+                                                                 AndroidLayoutParams.create,
+                                                                 matchParent,
+                                                                 matchParent) };
+
+                env->CallVoidMethod (view, AndroidView.setLayoutParams, params.get());
+            }
+
             env->CallVoidMethod (peerView, AndroidViewGroup.addView, view.get());
             componentMovedOrResized (false, false);
         }
