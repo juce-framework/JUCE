@@ -888,6 +888,7 @@ public:
                                                                 : (sliderBeingDragged == 1 ? valueMin
                                                                                            : currentValue)).getValue();
                 valueOnMouseDown = valueWhenLastDragged;
+                valueOnDragStart = static_cast<double> (currentValue.getValue());
 
                 if (showPopupOnDrag || showPopupOnHover)
                 {
@@ -979,7 +980,7 @@ public:
         {
             restoreMouseIfHidden();
 
-            if (sendChangeOnlyOnRelease && ! approximatelyEqual (valueOnMouseDown, static_cast<double> (currentValue.getValue())))
+            if (sendChangeOnlyOnRelease && ! approximatelyEqual (valueOnDragStart, static_cast<double> (currentValue.getValue())))
                 triggerChangeMessage (sendNotificationAsync);
 
             currentDrag.reset();
@@ -1317,7 +1318,7 @@ public:
     double lastCurrentValue = 0, lastValueMin = 0, lastValueMax = 0;
     NormalisableRange<double> normRange { 0.0, 10.0 };
     double doubleClickReturnValue = 0;
-    double valueWhenLastDragged = 0, valueOnMouseDown = 0, lastAngle = 0;
+    double valueWhenLastDragged = 0, valueOnMouseDown = 0, valueOnDragStart = 0, lastAngle = 0;
     double velocityModeSensitivity = 1.0, velocityModeOffset = 0, minMaxDiff = 0;
     int velocityModeThreshold = 1;
     RotaryParameters rotaryParams;
