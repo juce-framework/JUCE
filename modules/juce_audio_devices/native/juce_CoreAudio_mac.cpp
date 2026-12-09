@@ -571,9 +571,9 @@ public:
         return setPropertyData (address, DataType { newValue });
     }
 
-    std::shared_ptr<PropertyListener> createPropertyListener (PropertySelector selector, PropertyListener::Callback callback)
+    std::unique_ptr<PropertyListener> createPropertyListener (PropertySelector selector, PropertyListener::Callback callback)
     {
-        return std::make_shared<PropertyListener> (getId(), selector, PropertyScope::wildcard, std::move (callback));
+        return std::make_unique<PropertyListener> (getId(), selector, PropertyScope::wildcard, std::move (callback));
     }
 
     bool operator< (const AudioObject& other) const
@@ -1451,7 +1451,7 @@ private:
     AudioDevice device{};
     Listener* listener{};
     std::atomic<int> numOverloads{};
-    std::shared_ptr<PropertyListener> onOverload = device.createPropertyListener (kAudioDeviceProcessorOverload, [&] { ++numOverloads; });
+    std::unique_ptr<PropertyListener> onOverload = device.createPropertyListener (kAudioDeviceProcessorOverload, [&] { ++numOverloads; });
     std::atomic<bool> running{};
     SpinLock runningLock;
     AudioDeviceIOProcID processorId{};
@@ -1489,7 +1489,7 @@ private:
     };
 
     std::atomic<bool> created = checkStatus (AudioDeviceCreateIOProcIDWithBlock (&processorId, device.getId(), nullptr, callback));
-    std::shared_ptr<PropertyListener> onDeviceDied = device.createPropertyListener (kAudioDevicePropertyDeviceIsAlive, [&]
+    std::unique_ptr<PropertyListener> onDeviceDied = device.createPropertyListener (kAudioDevicePropertyDeviceIsAlive, [&]
     {
         running = false;
     });
@@ -1947,7 +1947,7 @@ private:
     DeviceSetup requestedSetup;
     DeviceSetup currentSetup;
     std::mutex mutex;
-    std::shared_ptr<PropertyListener> onSampleRateChanged = coreAudioDevice.createPropertyListener (kAudioDevicePropertyNominalSampleRate, [&]
+    std::unique_ptr<PropertyListener> onSampleRateChanged = coreAudioDevice.createPropertyListener (kAudioDevicePropertyNominalSampleRate, [&]
     {
         const std::scoped_lock lock { mutex };
 
@@ -2407,7 +2407,7 @@ private:
         DeviceSetup currentSetup { deviceConfigurator.getCurrentSetup() };
 
         // This must be the last member as it may call back into this object.
-        std::vector<std::shared_ptr<PropertyListener>> onSubDeviceDied;
+        std::vector<std::unique_ptr<PropertyListener>> onSubDeviceDied;
     };
 
 public:
@@ -2581,15 +2581,15 @@ public:
         struct AggregateDeviceListener
         {
             AudioDevice device;
-            std::shared_ptr<PropertyListener> listener;
+            std::unique_ptr<PropertyListener> listener;
         };
 
         bool hasScanned = false;
         std::atomic<bool> needsRescan = false;
         std::array<StringArray, 2> deviceNames;
         std::array<Array<AudioDevice>, 2> devices;
-        std::vector<std::shared_ptr<PropertyListener>> deviceListeners;
-        std::shared_ptr<PropertyListener> onDeviceListChanged = SystemObject{}.createPropertyListener (kAudioHardwarePropertyDevices, [&]
+        std::vector<std::unique_ptr<PropertyListener>> deviceListeners;
+        std::unique_ptr<PropertyListener> onDeviceListChanged = SystemObject{}.createPropertyListener (kAudioHardwarePropertyDevices, [&]
         {
             JUCE_COREAUDIO_LOG ("System device list change detected");
             needsRescan = true;
