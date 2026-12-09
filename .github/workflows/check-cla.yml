@@ -3,6 +3,7 @@ on: [pull_request_target]
 jobs:
   check-cla:
     runs-on: ubuntu-latest
+    permissions: {}
     env:
       PR_NUMBER: ${{ github.event.number }}
     steps:
