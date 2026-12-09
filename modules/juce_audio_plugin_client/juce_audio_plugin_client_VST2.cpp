@@ -936,7 +936,8 @@ public:
                                      private detail::PluginScaleFactorManagerListener
     {
         EditorCompWrapper (JuceVSTWrapper& w, AudioProcessorEditor& editor)
-            : wrapper (w)
+            : wrapper (w),
+              safeEditor (&editor)
         {
             editor.setOpaque (true);
             addAndMakeVisible (editor);
@@ -959,8 +960,9 @@ public:
         {
             wrapper.scaleManager.stopObserving (*this);
             wrapper.scaleManager.removeListener (*this);
-            deleteAllChildren(); // note that we can't use a std::unique_ptr because the editor may
-                                 // have been transferred to another parent which takes over ownership.
+            // The editor is the only child attached by this class, so that's the only component
+            // we can safely delete here.
+            std::unique_ptr<AudioProcessorEditor> editorToDelete (getEditorComp());
         }
 
         void paint (Graphics& g) override
@@ -1017,7 +1019,8 @@ public:
 
         AudioProcessorEditor* getEditorComp() const noexcept
         {
-            return dynamic_cast<AudioProcessorEditor*> (getChildComponent (0));
+            auto* editor = safeEditor.getComponent();
+            return editor != nullptr && editor->getParentComponent() == this ? editor : nullptr;
         }
 
         void parentSizeChanged() override
@@ -1194,6 +1197,7 @@ public:
 
         //==============================================================================
         JuceVSTWrapper& wrapper;
+        Component::SafePointer<AudioProcessorEditor> safeEditor;
         bool resizingChild = false, resizingParent = false;
 
         juce::Rectangle<int> lastBounds;
