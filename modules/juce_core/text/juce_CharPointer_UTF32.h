@@ -208,7 +208,7 @@ public:
     template <class CharPointer>
     static size_t getBytesRequiredFor (CharPointer text) noexcept
     {
-        return sizeof (CharType) * text.length();
+        return CharacterFunctions::getBytesRequiredFor<CharPointer_UTF32> (text);
     }
 
     /** Returns a pointer to the null character that terminates this string. */

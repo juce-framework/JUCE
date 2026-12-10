@@ -789,6 +789,144 @@ public:
 
 static LargeCharacterTests largeCharacterTests;
 
+class SizeAndCopyTests final : public UnitTest
+{
+public:
+    SizeAndCopyTests()
+        : UnitTest ("CharacterFunctions sizes and copies", UnitTestCategories::text)
+    {}
+
+    void runTest() override
+    {
+        testCase ("Lengths, sizes and copies agree for well-formed and malformed strings", [&]
+        {
+            const std::string ascii[]
+            {
+                "",
+                "JUCE",
+                "\xe9\xff"
+            };
+
+            const std::string utf8[]
+            {
+                "",
+                "JUCE",
+                "\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x83",
+                "\xc2\x81\x81\x81\x81",    // more continuation bytes than the lead byte asks for
+                "\x80\x80\x80",            // continuation bytes with no lead byte
+                "\xe2\x82",                // fewer continuation bytes than the lead byte asks for
+                "\xf0\x9f\x98",
+                "\xc2" "JUCE",
+                "\xc0\x80",                // overlong encodings
+                "\xf0\x80\x80\x80",
+                "\xed\xa0\x80",            // an encoded surrogate
+                "\xf4\x90\x80\x80",        // a character above U+10FFFF
+                "\xff\xfe"                 // bytes that can't appear in UTF-8
+            };
+
+            const std::u16string utf16[]
+            {
+                u"",
+                u"JUCE",
+                u"\xe9\x20ac\xd83d\xde03",
+                u"\xd83d",                 // a high surrogate with no low surrogate
+                u"\xd83d" u"JUCE",
+                u"\xde03",                 // a low surrogate with no high surrogate
+                u"\xde03\xd83d"
+            };
+
+            const std::u32string utf32[]
+            {
+                U"",
+                U"JUCE",
+                U"\xe9\x20ac\x1f603",
+                U"\xd83d",                 // a surrogate
+                U"\x10ffff",
+                U"\x110000"                // a character above U+10FFFF
+            };
+
+            for (const auto& source : ascii)
+                testSource<CharPointer_ASCII> (source);
+
+            for (const auto& source : utf8)
+                testSource<CharPointer_UTF8> (source);
+
+            for (const auto& source : utf16)
+                testSource<CharPointer_UTF16> (source);
+
+            for (const auto& source : utf32)
+                testSource<CharPointer_UTF32> (source);
+        });
+
+        testCase ("Lengths, sizes and copies agree for strings of random code units", [&]
+        {
+            auto random = getRandom();
+
+            for (auto i = 0; i < 100; ++i)
+            {
+                std::string utf8;
+                std::u16string utf16;
+                std::u32string utf32;
+
+                for (auto numCodeUnits = random.nextInt (12); 0 < numCodeUnits; --numCodeUnits)
+                {
+                    utf8.push_back ((char) random.nextInt ({ 1, 0x100 }));
+                    utf16.push_back ((char16_t) random.nextInt (random.nextBool() ? Range<int> { 0xd800, 0xe000 }
+                                                                                 : Range<int> { 1, 0x10000 }));
+                    utf32.push_back ((char32_t) random.nextInt ({ 1, 0x200000 }));
+                }
+
+                testSource<CharPointer_UTF8> (utf8);
+                testSource<CharPointer_UTF16> (utf16);
+                testSource<CharPointer_UTF32> (utf32);
+            }
+        });
+    }
+
+private:
+    template <typename Src, typename SourceString>
+    void testSource (const SourceString& source)
+    {
+        const Src text (reinterpret_cast<const typename Src::CharType*> (source.c_str()));
+
+        testCopies<CharPointer_ASCII> (text, source.size());
+        testCopies<CharPointer_UTF8>  (text, source.size());
+        testCopies<CharPointer_UTF16> (text, source.size());
+        testCopies<CharPointer_UTF32> (text, source.size());
+    }
+
+    template <typename Dest, typename Src>
+    void testCopies (Src text, size_t numSourceCodeUnits)
+    {
+        // A code unit of the source yields at most one character, and no encoding needs more
+        // than four bytes for a character, so this is large enough whatever the source holds.
+        constexpr size_t maxBytesPerCharacter = 4;
+        const auto bufferSize = numSourceCodeUnits * maxBytesPerCharacter / sizeof (typename Dest::CharType) + 1;
+
+        expectSizeMatchesCopy<Dest> (text, bufferSize);
+    }
+
+    template <typename Dest, typename Src>
+    void expectSizeMatchesCopy (Src text, size_t bufferSize)
+    {
+        std::vector<typename Dest::CharType> buffer (bufferSize);
+
+        const auto getNumBytesWritten = [&] (auto&& copy)
+        {
+            Dest dest (buffer.data());
+            copy (dest);
+            return (size_t) getAddressDifference (dest.getAddress(), buffer.data());
+        };
+
+        expectEquals ((int) CharacterFunctions::getBytesRequiredFor<Dest> (text),
+                      (int) getNumBytesWritten ([&] (Dest& dest) { CharacterFunctions::copyAll (dest, text); }));
+        expectEquals ((int) Dest::getBytesRequiredFor (text),
+                      (int) getNumBytesWritten ([&] (Dest& dest) { dest.writeAll (text); }));
+    }
+};
+
+static SizeAndCopyTests sizeAndCopyTests;
+
 }
 
 #endif
