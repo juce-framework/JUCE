@@ -187,7 +187,12 @@ public:
 
             void didModifyProperty (const Identifier& key, const std::optional<var>& value) override
             {
+                // GCC 16 can inline this into code that uses a plain
+                // DynamicObject, and then incorrectly warn that it might
+                // access actions, which would be out of bounds.
+                JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Warray-bounds")
                 actions.push_back (Action { key, value });
+                JUCE_END_IGNORE_WARNINGS_GCC_LIKE
             }
 
             Actions& actions;
