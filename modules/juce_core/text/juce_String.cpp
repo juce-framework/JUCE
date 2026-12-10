@@ -3152,6 +3152,33 @@ public:
                 expect (s.endsWith ("trailing"));
             }
         }
+
+        beginTest ("Writing malformed UTF-8 to a stream does not read past the end of the string");
+        {
+            // Continuation bytes that belong to no character
+            const std::string malformed (100, '\x81');
+            const auto s = String::fromUTF8 (malformed.data(), (int) malformed.size());
+
+            const auto* utf8 = s.toRawUTF8();
+            const auto numBytes = strlen (utf8);
+            const MemoryBlock storedBytes (utf8, numBytes);
+            const MemoryBlock storedBytesAndNull (utf8, numBytes + 1);
+
+            expectEquals ((int) s.getNumBytesAsUTF8(), (int) numBytes);
+
+            MemoryBlock copied (numBytes + 1);
+            expectEquals ((int) s.copyToUTF8 (static_cast<char*> (copied.getData()), copied.getSize()), (int) copied.getSize());
+            expect (copied == storedBytesAndNull);
+
+            MemoryOutputStream fromOperator, fromWriteString, fromWriteText;
+            fromOperator << s;
+            fromWriteString.writeString (s);
+            fromWriteText.writeText (s, false, false, nullptr);
+
+            expect (fromOperator.getMemoryBlock() == storedBytes);
+            expect (fromWriteString.getMemoryBlock() == storedBytesAndNull);
+            expect (fromWriteText.getMemoryBlock() == storedBytes);
+        }
     }
 };
 

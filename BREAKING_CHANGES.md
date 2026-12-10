@@ -4,6 +4,37 @@
 
 ## Change
 
+Text that isn't well-formed UTF-8 is now measured and copied as the bytes that
+a string holds. CharPointer_UTF8::getBytesRequiredFor() and
+CharPointer_UTF8::writeWithDestByteLimit(), when given a CharPointer_UTF8, and
+String::getNumBytesAsUTF8() and String::copyToUTF8(), previously counted and
+wrote a replacement character for each malformed sequence. Well-formed text is
+unaffected.
+
+**Possible Issues**
+
+Code that sizes a buffer with CharPointer_UTF8::getBytesRequiredFor() or
+String::getNumBytesAsUTF8() and then writes the text one character at a time
+may write more than that size if the text is malformed, because each malformed
+sequence is written as a three-byte replacement character. Text copied with
+String::copyToUTF8() is no longer made well-formed.
+
+**Workaround**
+
+Size a buffer that is filled one character at a time by adding up
+CharPointer_UTF8::getBytesRequiredFor() for each character. To replace
+malformed sequences, construct a String from the text using the constructor
+that takes a single CharPointer_UTF8.
+
+**Rationale**
+
+These sizes disagreed with the bytes returned by String::toRawUTF8(), so code
+that used one with the other read past the end of a string holding malformed
+UTF-8.
+
+
+## Change
+
 OpenGLContext::executeOnGLThread() no longer renders a frame after running
 the functor.
 
