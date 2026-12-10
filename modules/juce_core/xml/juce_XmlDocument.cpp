@@ -761,6 +761,12 @@ String XmlDocument::readEntity (String& result)
 
             while (input[0] != ';')
             {
+                if (input[0] == 0)
+                {
+                    setLastError ("unexpected end of input", true);
+                    return {};
+                }
+
                 auto hexValue = CharacterFunctions::getHexDigitValue (input[0]);
 
                 if (hexValue < 0 || ++numChars > 8)
@@ -1041,6 +1047,21 @@ public:
 
             if (xml != nullptr)
                 expectEquals (xml->getAllSubText(), String ("121"));
+        });
+
+        testCase ("A character reference that the input ends inside is rejected", [&]
+        {
+            // The padding varies how much allocated memory follows the end of the text
+            for (const auto* padding : { "", " ", "  ", "   " })
+            {
+                for (const auto* ending : { "<doc>&#x", "<doc>&#x41", "<doc>&#", "<doc>&#65", "<doc a=\"&#x", "<doc a=\"&#x41" })
+                {
+                    XmlDocument document (String (padding) + ending);
+
+                    expect (document.getDocumentElement() == nullptr);
+                    expect (document.getLastParseError().isNotEmpty());
+                }
+            }
         });
 
         testCase ("Entities that refer to themselves are rejected", [&]
