@@ -315,7 +315,8 @@ namespace WavFileHelpers
             b->timeRefLow = ByteOrder::swapIfBigEndian ((uint32) (time & 0xffffffff));
             b->timeRefHigh = ByteOrder::swapIfBigEndian ((uint32) (time >> 32));
 
-            getValueWithDefault (values, WavAudioFormat::bwavCodingHistory).copyToUTF8 (b->codingHistory, 0x7fffffff);
+            getValueWithDefault (values, WavAudioFormat::bwavCodingHistory).copyToUTF8 (b->codingHistory,
+                                                                                        data.getSize() - offsetof (BWAVChunk, codingHistory));
 
             if (b->description[0] != 0
                 || b->originator[0] != 0
