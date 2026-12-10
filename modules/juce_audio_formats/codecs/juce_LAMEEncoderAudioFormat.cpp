@@ -95,7 +95,7 @@ public:
         }
     }
 
-    ~Writer()
+    ~Writer() override
     {
         if (writer != nullptr)
         {
