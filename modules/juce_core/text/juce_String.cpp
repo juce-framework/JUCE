@@ -108,8 +108,13 @@ public:
             ++numChars;
         }
 
-        auto dest = createUninitialisedBytes (bytesNeeded);
-        CharPointerType (dest).writeWithCharLimit (text, (int) numChars + 1);
+        const auto dest = createUninitialisedBytes (bytesNeeded);
+        auto writer = dest;
+
+        for (auto reader = text; 0 < numChars; --numChars)
+            writer.write (reader.getAndAdvance());
+
+        writer.writeNull();
         return dest;
     }
 
