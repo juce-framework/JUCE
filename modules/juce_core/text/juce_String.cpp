@@ -2167,7 +2167,7 @@ String String::fromUTF8 (const char* const buffer, int bufferSizeBytes)
 #if __cpp_char8_t
 String String::fromUTF8 (const char8_t* const buffer, int bufferSizeBytes)
 {
-    return { buffer, (size_t) bufferSizeBytes };
+    return fromUTF8 (reinterpret_cast<const char*> (buffer), bufferSizeBytes);
 }
 #endif
 
@@ -3239,6 +3239,18 @@ public:
                 expect (spaced.trimCharactersAtEnd (" ").endsWith (StringRef (continuationBytes.data())));
             }
         }
+
+       #if __cpp_char8_t
+        beginTest ("fromUTF8 reads no more than the given number of bytes");
+        {
+            // This ends where its allocation does, so that a memory checker reports any read
+            // past the end of it.
+            const std::vector<char8_t> twoCharacters { 0xc3, 0xa9, 0xc3, 0xa9 };
+
+            expectEquals (String::fromUTF8 (twoCharacters.data(), 4).length(), 2);
+            expectEquals (String::fromUTF8 (twoCharacters.data(), 2).length(), 1);
+        }
+       #endif
     }
 };
 
