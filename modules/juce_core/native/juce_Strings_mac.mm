@@ -59,9 +59,19 @@ CFStringRef String::toCFString() const
                                                       (CFIndex) strlen (utf8), kCFStringEncodingUTF8, false))
         return result;
 
-    // If CFStringCreateWithBytes fails, it probably means there was a UTF8 format
-    // error, so we'll return an empty string rather than a null pointer.
-    return String().toCFString();
+    // CFStringCreateWithBytes rejects text that isn't well-formed UTF-8. Malformed sequences
+    // and surrogates become replacement characters here, so that the result is one that
+    // can be converted back.
+    std::vector<UniChar> utf16 (CharPointer_UTF16::getBytesRequiredFor (text) / sizeof (UniChar));
+    CharPointer_UTF16 dest (reinterpret_cast<CharPointer_UTF16::CharType*> (utf16.data()));
+
+    for (auto t = text; t.isNotEmpty();)
+    {
+        const auto character = t.getAndAdvance();
+        dest.write (CharacterFunctions::isSurrogate (character) ? (juce_wchar) 0xfffd : character);
+    }
+
+    return CFStringCreateWithCharacters (kCFAllocatorDefault, utf16.data(), (CFIndex) utf16.size());
 }
 
 String String::convertToPrecomposedUnicode() const

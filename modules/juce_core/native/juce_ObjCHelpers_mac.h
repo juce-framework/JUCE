@@ -56,8 +56,11 @@ inline String nsStringToJuce (NSString* s)
 
 inline NSString* juceStringToNS (const String& s)
 {
-    // This cast helps linters determine nullability
-    return (NSString* _Nonnull) [NSString stringWithUTF8String: s.toUTF8()];
+    if (NSString* result = [NSString stringWithUTF8String: s.toUTF8()])
+        return result;
+
+    // NSString rejects text that isn't well-formed UTF-8
+    return [(NSString*) s.toCFString() autorelease];
 }
 
 inline NSString* nsStringLiteral (const char* const s) noexcept
