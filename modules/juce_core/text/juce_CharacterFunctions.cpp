@@ -889,6 +889,8 @@ private:
     {
         const Src text (reinterpret_cast<const typename Src::CharType*> (source.c_str()));
 
+        expectEquals ((int) text.length(), (int) CharacterFunctions::lengthUpTo (text, std::numeric_limits<size_t>::max()));
+
         expectRangesAreReadWithinBounds<Src> (source);
 
         testCopies<CharPointer_ASCII> (text, source.size());

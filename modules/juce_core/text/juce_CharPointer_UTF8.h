@@ -179,8 +179,20 @@ public:
 
             if ((n & 0x80) != 0)
             {
-                while ((*d & 0xc0) == 0x80)
+                // A lead byte takes no more continuation bytes than it asks for, so that the
+                // length is the number of characters that iterating over the string yields.
+                if (0xc0 <= n && (*d & 0xc0) == 0x80)
+                {
                     ++d;
+
+                    if (0xe0 <= n && (*d & 0xc0) == 0x80)
+                    {
+                        ++d;
+
+                        if (0xf0 <= n && (*d & 0xc0) == 0x80)
+                            ++d;
+                    }
+                }
             }
             else if (n == 0)
                 break;

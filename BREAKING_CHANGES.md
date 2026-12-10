@@ -4,6 +4,30 @@
 
 ## Change
 
+String::length(), CharPointer_UTF8::length() and CharPointer_UTF16::length()
+now return the number of characters that iterating over the text yields when
+the text is malformed. Well-formed text is unaffected.
+
+**Possible Issues**
+
+Malformed text has a greater length than before. In UTF-8, a continuation
+byte that no lead byte asks for is now a character of its own. In UTF-16, a
+high surrogate that isn't followed by a low surrogate no longer takes the code
+unit after it.
+
+**Workaround**
+
+No change should be needed, because the new length is the number of characters
+that reading the text produces.
+
+**Rationale**
+
+The length disagreed with the number of characters that copying or converting
+the text produced, so a buffer sized from it could be too small.
+
+
+## Change
+
 Text that isn't well-formed UTF-8 is now measured and copied as the bytes that
 a string holds. CharPointer_UTF8::getBytesRequiredFor() and
 CharPointer_UTF8::writeWithDestByteLimit(), when given a CharPointer_UTF8, and
