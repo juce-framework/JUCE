@@ -719,6 +719,15 @@ void XmlDocument::readChildElements (XmlElement& parent)
     }
 }
 
+// Surrogates and values above U+10FFFF aren't characters, so nothing can refer to one
+static std::optional<juce_wchar> getCharacterForReference (int64 charCode)
+{
+    if (charCode < 0 || 0x10ffff < charCode || CharacterFunctions::isSurrogate ((juce_wchar) charCode))
+        return {};
+
+    return (juce_wchar) charCode;
+}
+
 String XmlDocument::readEntity (String& result)
 {
     // skip over the ampersand
@@ -798,7 +807,7 @@ String XmlDocument::readEntity (String& result)
                 if (firstChar == ';')
                     break;
 
-                if (++numChars > 12)
+                if (firstChar < '0' || '9' < firstChar || ++numChars > 12)
                 {
                     setLastError ("illegal escape sequence", true);
                     break;
@@ -817,7 +826,15 @@ String XmlDocument::readEntity (String& result)
             return {};
         }
 
-        result << (juce_wchar) charCode;
+        const auto character = getCharacterForReference (charCode);
+
+        if (! character.has_value())
+        {
+            setLastError ("illegal escape sequence", true);
+            return {};
+        }
+
+        result << *character;
     }
     else
     {
@@ -853,11 +870,20 @@ String XmlDocument::expandEntity (const String& ent)
     {
         auto char1 = ent[1];
 
+        const auto expandReference = [&] (int64 charCode) -> String
+        {
+            if (const auto character = getCharacterForReference (charCode))
+                return String::charToString (*character);
+
+            setLastError ("illegal escape sequence", true);
+            return {};
+        };
+
         if (char1 == 'x' || char1 == 'X')
-            return String::charToString (static_cast<juce_wchar> (ent.substring (2).getHexValue32()));
+            return expandReference (ent.substring (2).getHexValue64());
 
         if (char1 >= '0' && char1 <= '9')
-            return String::charToString (static_cast<juce_wchar> (ent.substring (1).getIntValue()));
+            return expandReference (ent.substring (1).getLargeIntValue());
 
         setLastError ("illegal escape sequence", false);
         return String::charToString ('&');
@@ -1047,6 +1073,65 @@ public:
 
             if (xml != nullptr)
                 expectEquals (xml->getAllSubText(), String ("121"));
+        });
+
+        testCase ("Character references that aren't unicode characters are left out", [&]
+        {
+            for (const auto* reference : { "&#xD800;", "&#xDFFF;", "&#55296;", "&#x110000;", "&#xFFFFFFFF;", "&#999999999999;" })
+            {
+                XmlDocument document ("<doc a=\"x" + String (reference) + "y\">x" + reference + "y</doc>");
+                const auto xml = document.getDocumentElement();
+
+                expect (xml != nullptr);
+                expectEquals (document.getLastParseError(), String ("illegal escape sequence"));
+
+                if (xml != nullptr)
+                {
+                    expectEquals (xml->getStringAttribute ("a"), String ("xy"));
+                    expectEquals (xml->getAllSubText(), String ("xy"));
+                }
+            }
+
+            XmlDocument document ("<doc>&#xD7FF;&#xE000;&#x10FFFF;&#65;</doc>");
+            const auto xml = document.getDocumentElement();
+
+            expect (xml != nullptr);
+            expect (document.getLastParseError().isEmpty());
+
+            if (xml != nullptr)
+                expect (xml->getAllSubText() == String (CharPointer_UTF8 ("\xed\x9f\xbf\xee\x80\x80\xf4\x8f\xbf\xbf" "A")));
+        });
+
+        testCase ("Character references in entity values that aren't unicode characters are left out", [&]
+        {
+            for (const auto* reference : { "&#xD800;", "&#55296;", "&#x110000;", "&#1114112;" })
+            {
+                XmlDocument document ("<!DOCTYPE doc [<!ENTITY a \"x" + String (reference) + "y\">]><doc>&a;</doc>");
+                const auto xml = document.getDocumentElement();
+
+                expect (xml != nullptr);
+                expectEquals (document.getLastParseError(), String ("illegal escape sequence"));
+
+                if (xml != nullptr)
+                    expectEquals (xml->getAllSubText(), String ("xy"));
+            }
+        });
+
+        testCase ("A decimal character reference with a character that isn't a digit is rejected", [&]
+        {
+            for (const auto* reference : { "&#0 ;", "&#1-;", "&#6x5;" })
+            {
+                XmlDocument document ("<doc>" + String (reference) + "</doc>");
+                const auto xml = document.getDocumentElement();
+
+                expectEquals (document.getLastParseError(), String ("illegal escape sequence"));
+
+                if (xml != nullptr)
+                {
+                    const auto text = xml->getAllSubText();
+                    expect (CharPointer_UTF8::isValidString (text.toRawUTF8(), std::numeric_limits<int>::max()));
+                }
+            }
         });
 
         testCase ("A character reference that the input ends inside is rejected", [&]
