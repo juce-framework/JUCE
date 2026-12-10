@@ -1020,7 +1020,8 @@ int String::lastIndexOf (StringRef other) const noexcept
                 if (n.compareUpTo (other.text, len) == 0)
                     return i;
 
-                --n;
+                if (0 < i)
+                    --n;
             }
         }
     }
@@ -1042,7 +1043,8 @@ int String::lastIndexOfIgnoreCase (StringRef other) const noexcept
                 if (n.compareIgnoreCaseUpTo (other.text, len) == 0)
                     return i;
 
-                --n;
+                if (0 < i)
+                    --n;
             }
         }
     }
@@ -1898,8 +1900,10 @@ int String::getTrailingIntValue() const noexcept
     int mult = 1;
     auto t = text.findTerminatingNull();
 
-    while (--t >= text)
+    while (text < t)
     {
+        --t;
+
         if (! t.isDigit())
         {
             if (*t == '-')
@@ -3208,6 +3212,21 @@ public:
             expect (fromOperator.getMemoryBlock() == storedBytes);
             expect (fromWriteString.getMemoryBlock() == storedBytesAndNull);
             expect (fromWriteText.getMemoryBlock() == storedBytes);
+        }
+
+        beginTest ("Text that starts with malformed UTF-8 can be searched and trimmed from its end");
+        {
+            // These end where their allocations do, so that a memory checker reports any read
+            // outside them.
+            const std::vector<char> continuationBytes { '\x80', '\x80', 0 };
+            const std::vector<char> withSpace { '\x80', '\x80', ' ' };
+
+            const auto s = String::fromUTF8 (continuationBytes.data(), 2);
+            const auto spaced = String::fromUTF8 (withSpace.data(), 3);
+
+            expect (spaced.trimEnd() == s);
+            expect (spaced.endsWith (" "));
+            expect (! s.endsWith (spaced));
         }
     }
 };

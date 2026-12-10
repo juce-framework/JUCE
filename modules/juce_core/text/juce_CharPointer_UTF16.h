@@ -109,7 +109,12 @@ public:
         return *this;
     }
 
-    /** Moves this pointer back to the previous character in the string. */
+    /** Moves this pointer back to the previous character in the string.
+
+        There must be a character before the pointer. Two code units before the pointer
+        are read when the one before it is a low surrogate, which can be before the start
+        of a string that begins with a low surrogate.
+    */
     CharPointer_UTF16& operator--() noexcept
     {
         data -= (CharacterFunctions::isLowSurrogate ((uint16) data[-1])
