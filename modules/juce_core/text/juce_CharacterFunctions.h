@@ -452,10 +452,17 @@ public:
     }
 
     /** Copies characters from one string to another, up to a null terminator
-        or a given byte size limit. */
+        or a given byte size limit.
+
+        If the limit is too small to hold a terminating null character, nothing is written
+        and zero is returned.
+    */
     template <typename DestCharPointerType, typename SrcCharPointerType>
     static size_t copyWithDestByteLimit (DestCharPointerType& dest, SrcCharPointerType src, size_t maxBytesToWrite) noexcept
     {
+        if (maxBytesToWrite < sizeof (typename DestCharPointerType::CharType))
+            return 0;
+
         auto startAddress = dest.getAddress();
         auto maxBytes = (ssize_t) maxBytesToWrite;
         maxBytes -= (ssize_t) sizeof (typename DestCharPointerType::CharType); // (allow for a terminating null)
@@ -479,10 +486,17 @@ public:
     }
 
     /** Copies characters from one string to another, up to a null terminator
-        or a given maximum number of characters. */
+        or a given maximum number of characters.
+
+        The limit includes the terminating null character, so nothing is written if it
+        is less than one.
+    */
     template <typename DestCharPointerType, typename SrcCharPointerType>
     static void copyWithCharLimit (DestCharPointerType& dest, SrcCharPointerType src, int maxChars) noexcept
     {
+        if (maxChars < 1)
+            return;
+
         while (--maxChars > 0)
         {
             auto c = src.getAndAdvance();

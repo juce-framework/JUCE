@@ -954,6 +954,7 @@ private:
         const auto bufferSize = numSourceCodeUnits * maxBytesPerCharacter / sizeof (typename Dest::CharType) + 1;
 
         expectSizeMatchesCopy<Dest> (text, bufferSize);
+        expectCopiesStayWithinLimit<Dest> (text, bufferSize);
     }
 
     template <typename Dest, typename Src>
@@ -972,6 +973,59 @@ private:
                       (int) getNumBytesWritten ([&] (Dest& dest) { CharacterFunctions::copyAll (dest, text); }));
         expectEquals ((int) Dest::getBytesRequiredFor (text),
                       (int) getNumBytesWritten ([&] (Dest& dest) { dest.writeAll (text); }));
+    }
+
+    template <typename Dest, typename Src>
+    void expectCopiesStayWithinLimit (Src text, size_t bufferSize)
+    {
+        using DestChar = typename Dest::CharType;
+
+        constexpr auto unwritten = (DestChar) 0x55;
+        constexpr size_t bytesPerCodeUnit = sizeof (DestChar);
+        const auto requiredSize = Dest::getBytesRequiredFor (text) + bytesPerCodeUnit;
+        const auto numChars = text.length();
+
+        const auto expectWritten = [&] (const std::vector<DestChar>& buffer, size_t numBytes)
+        {
+            const auto firstUnwritten = buffer.begin() + (ptrdiff_t) (numBytes / bytesPerCodeUnit);
+
+            expect (numBytes % bytesPerCodeUnit == 0);
+            expect (numBytes == 0 || *std::prev (firstUnwritten) == 0);
+            expect (std::all_of (firstUnwritten, buffer.end(), [&] (DestChar c) { return c == unwritten; }));
+        };
+
+        for (size_t maxBytes = 0; maxBytes <= requiredSize + bytesPerCodeUnit; ++maxBytes)
+        {
+            std::vector<DestChar> buffer (bufferSize, unwritten);
+            const auto numBytes = Dest (buffer.data()).writeWithDestByteLimit (text, maxBytes);
+
+            expect (numBytes <= maxBytes);
+            expect (numBytes == requiredSize || maxBytes < requiredSize);
+            expectWritten (buffer, numBytes);
+        }
+
+        for (int maxChars = -1; maxChars <= (int) numChars + 2; ++maxChars)
+        {
+            std::vector<DestChar> buffer (bufferSize, unwritten);
+            Dest dest (buffer.data());
+            dest.writeWithCharLimit (text, maxChars);
+
+            const auto numBytesBeforeNull = (size_t) getAddressDifference (dest.getAddress(), buffer.data());
+
+            const auto expectedNumBytesBeforeNull = std::invoke ([&]
+            {
+                size_t numBytes = 0;
+                auto t = text;
+
+                for (auto i = 1; i < maxChars && t.isNotEmpty(); ++i)
+                    numBytes += Dest::getBytesRequiredFor (t.getAndAdvance());
+
+                return numBytes;
+            });
+
+            expectEquals ((int) numBytesBeforeNull, (int) expectedNumBytesBeforeNull);
+            expectWritten (buffer, maxChars < 1 ? 0 : numBytesBeforeNull + bytesPerCodeUnit);
+        }
     }
 };
 
