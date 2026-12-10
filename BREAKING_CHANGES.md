@@ -4,6 +4,27 @@
 
 ## Change
 
+String::fromUTF8 (const char8_t*, int) now treats its second argument as a
+number of bytes, as its documentation says and as the const char* overload
+does. It was previously treated as a number of characters.
+
+**Possible Issues**
+
+Code that passed a number of characters will get a shorter string when the
+text contains characters that take more than one byte.
+
+**Workaround**
+
+Pass the size of the buffer in bytes.
+
+**Rationale**
+
+Reading a number of characters from a buffer holding that number of bytes
+read past the end of the buffer whenever a character took more than one byte.
+
+
+## Change
+
 String::length(), CharPointer_UTF8::length() and CharPointer_UTF16::length()
 now return the number of characters that iterating over the text yields when
 the text is malformed. Well-formed text is unaffected.
