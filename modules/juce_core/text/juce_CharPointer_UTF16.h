@@ -259,13 +259,7 @@ public:
     template <class CharPointer>
     static size_t getBytesRequiredFor (CharPointer text) noexcept
     {
-        size_t count = 0;
-        juce_wchar n;
-
-        while ((n = text.getAndAdvance()) != 0)
-            count += getBytesRequiredFor (n);
-
-        return count;
+        return CharacterFunctions::getBytesRequiredFor<CharPointer_UTF16> (text);
     }
 
     /** Returns a pointer to the null character that terminates this string. */

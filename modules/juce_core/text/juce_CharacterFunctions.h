@@ -376,6 +376,23 @@ public:
         return len;
     }
 
+    /** Returns the number of bytes needed to represent a string in the encoding of the
+        destination type, not including the terminating null character.
+
+        The source is read one character at a time, and the result is the sum of the
+        sizes of those characters in the destination encoding.
+    */
+    template <typename DestCharPointerType, typename SrcCharPointerType>
+    static size_t getBytesRequiredFor (SrcCharPointerType src) noexcept
+    {
+        size_t numBytes = 0;
+
+        while (auto c = src.getAndAdvance())
+            numBytes += DestCharPointerType::getBytesRequiredFor (c);
+
+        return numBytes;
+    }
+
     /** Copies null-terminated characters from one string to another. */
     template <typename DestCharPointerType, typename SrcCharPointerType>
     static void copyAll (DestCharPointerType& dest, SrcCharPointerType src) noexcept
