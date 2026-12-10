@@ -631,6 +631,24 @@ private:
         uint32_t increment;
     };
 
+    static constexpr uint32 maxNumExtraValues = 3;
+
+    // The number of continuation bytes that a byte with its top bit set asks for when it
+    // starts a character
+    static constexpr uint32 getNumExtraValues (uint32 firstByte) noexcept
+    {
+        uint32 bit = 0x40;
+        uint32 numExtraValues = 0;
+
+        while ((firstByte & bit) != 0 && numExtraValues < maxNumExtraValues)
+        {
+            ++numExtraValues;
+            bit >>= 1;
+        }
+
+        return numExtraValues;
+    }
+
     CharacterAndIncrement getDerefAndIncrement() const noexcept
     {
         auto byte = (signed char) *data;
@@ -639,14 +657,7 @@ private:
             return { (juce_wchar) (uint8) byte, 1 };
 
         auto n = (uint32) (uint8) byte;
-        uint32 bit = 0x40;
-        uint32 numExtraValues = 0;
-
-        while ((n & bit) != 0 && bit > 0x8)
-        {
-            ++numExtraValues;
-            bit >>= 1;
-        }
+        const auto numExtraValues = getNumExtraValues (n);
 
         static constexpr juce_wchar replacement = 0xfffd;
 
@@ -655,7 +666,7 @@ private:
 
         n &= (uint32) 0x7f >> numExtraValues;
 
-        for (decltype (numExtraValues) i = 1; i <= numExtraValues; ++i)
+        for (uint32 i = 1; i <= numExtraValues; ++i)
         {
             auto nextByte = (uint32) (uint8) data[i];
 
