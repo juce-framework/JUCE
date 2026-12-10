@@ -203,23 +203,10 @@ public:
     /** Returns the number of characters in this string. */
     size_t length() const noexcept
     {
-        auto* d = data;
         size_t count = 0;
 
-        for (;;)
-        {
-            auto n = (uint32) (uint16) *d++;
-
-            if (CharacterFunctions::isHighSurrogate ((juce_wchar) n))
-            {
-                if (*d++ == 0)
-                    break;
-            }
-            else if (n == 0)
-                break;
-
+        for (auto t = *this; t.isNotEmpty(); ++t)
             ++count;
-        }
 
         return count;
     }
