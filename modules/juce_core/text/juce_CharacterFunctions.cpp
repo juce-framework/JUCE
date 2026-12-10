@@ -892,6 +892,7 @@ private:
         expectEquals ((int) text.length(), (int) CharacterFunctions::lengthUpTo (text, std::numeric_limits<size_t>::max()));
 
         expectRangesAreReadWithinBounds<Src> (source);
+        expectSteppingBackVisitsEachCharacter<Src> (source);
 
         testCopies<CharPointer_ASCII> (text, source.size());
         testCopies<CharPointer_UTF8>  (text, source.size());
@@ -944,6 +945,29 @@ private:
 
             if constexpr (std::is_same_v<Src, CharPointer_UTF8>)
                 expect (String (source.substr (0, numCodeUnits)) == String (terminatedStart));
+        }
+    }
+
+    template <typename Src, typename SourceString>
+    void expectSteppingBackVisitsEachCharacter (const SourceString& source)
+    {
+        using SrcChar = typename Src::CharType;
+
+        // Code units before the text, so that a read before its start stays inside the buffer
+        constexpr size_t numCodeUnitsBeforeText = 4;
+        std::vector<SrcChar> buffer (numCodeUnitsBeforeText + source.size() + 1);
+        memcpy (buffer.data() + numCodeUnitsBeforeText, source.data(), source.size() * sizeof (SrcChar));
+
+        std::vector<Src> characters;
+        Src text (buffer.data() + numCodeUnitsBeforeText);
+
+        for (; text.isNotEmpty(); ++text)
+            characters.push_back (text);
+
+        for (auto character = characters.rbegin(); character != characters.rend(); ++character)
+        {
+            --text;
+            expect (text == *character);
         }
     }
 

@@ -96,14 +96,36 @@ public:
         return *this;
     }
 
-    /** Moves this pointer back to the previous character in the string. */
+    /** Moves this pointer back to the previous character in the string.
+
+        There must be a character before the pointer. Up to four bytes before the pointer
+        are read to find where that character starts, which can be before the start of a
+        string that begins with continuation bytes.
+    */
     CharPointer_UTF8& operator--() noexcept
     {
-        int count = 0;
+        auto* previous = data - 1;
 
-        while ((*--data & 0xc0) == 0x80 && ++count < 4)
-        {}
+        // A continuation byte belongs to the nearest lead byte before it, as long as that
+        // lead byte asks for at least as many continuation bytes as there are from it to here.
+        if ((*previous & 0xc0) == 0x80)
+        {
+            for (uint32 numContinuationBytes = 1; numContinuationBytes <= maxNumExtraValues; ++numContinuationBytes)
+            {
+                auto* candidate = previous - numContinuationBytes;
+                const auto byte = (uint32) (uint8) *candidate;
 
+                if ((byte & 0xc0) == 0x80)
+                    continue;
+
+                if ((byte & 0x80) != 0 && numContinuationBytes <= getNumExtraValues (byte))
+                    previous = candidate;
+
+                break;
+            }
+        }
+
+        data = previous;
         return *this;
     }
 
