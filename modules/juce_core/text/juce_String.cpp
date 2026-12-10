@@ -3153,6 +3153,22 @@ public:
             }
         }
 
+        beginTest ("Converting malformed UTF-8 to other encodings does not overrun the allocation");
+        {
+            // A two-byte character, then continuation bytes that belong to no character. The
+            // result is expected to have one code point for each continuation byte.
+            constexpr auto numCodePoints = 100;
+            const auto malformed = "\xc2" + std::string ((size_t) numCodePoints, '\x81');
+
+            for (const auto& s : { String::fromUTF8 (malformed.data(), (int) malformed.size()),
+                                   String (CharPointer_UTF8 (malformed.data()),
+                                           CharPointer_UTF8 (malformed.data() + malformed.size())) })
+            {
+                expectEquals ((int) s.toUTF16().length(), numCodePoints);
+                expectEquals ((int) s.toUTF32().length(), numCodePoints);
+            }
+        }
+
         beginTest ("Writing malformed UTF-8 to a stream does not read past the end of the string");
         {
             // Continuation bytes that belong to no character
