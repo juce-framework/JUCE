@@ -1027,7 +1027,6 @@ public:
 private:
     LV2_Worker_Status doWork (uint32_t size, const void* data)
     {
-
         const auto respond = [] (LV2_Worker_Respond_Handle h, uint32_t responseSize, const void* responseData) -> LV2_Worker_Status
         {
             if (auto* self = static_cast<WorkScheduler*> (h))
