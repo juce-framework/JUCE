@@ -1450,38 +1450,41 @@ bool String::endsWithChar (const juce_wchar character) const noexcept
     return *--t == character;
 }
 
-bool String::endsWith (StringRef other) const noexcept
+static std::optional<String::CharPointerType> findStartOfLastCharacters (String::CharPointerType text, int numChars) noexcept
 {
-    auto end = text.findTerminatingNull();
-    auto otherEnd = other.text.findTerminatingNull();
+    auto result = text.findTerminatingNull();
 
-    while (end > text && otherEnd > other.text)
+    for (; 0 < numChars; --numChars)
     {
-        --end;
-        --otherEnd;
+        if (result == text)
+            return {};
 
-        if (*end != *otherEnd)
-            return false;
+        --result;
     }
 
-    return otherEnd == other.text;
+    return result;
+}
+
+// Nothing before the start of the other string may be read, so it is only read forwards
+bool String::endsWith (StringRef other) const noexcept
+{
+    const auto start = findStartOfLastCharacters (text, other.length());
+
+    return start.has_value() && start->compare (other.text) == 0;
 }
 
 bool String::endsWithIgnoreCase (StringRef other) const noexcept
 {
-    auto end = text.findTerminatingNull();
-    auto otherEnd = other.text.findTerminatingNull();
+    const auto start = findStartOfLastCharacters (text, other.length());
 
-    while (end > text && otherEnd > other.text)
-    {
-        --end;
-        --otherEnd;
+    if (! start.has_value())
+        return false;
 
-        if (end.toLowerCase() != otherEnd.toLowerCase())
+    for (auto t = *start, otherText = other.text; otherText.isNotEmpty(); ++t, ++otherText)
+        if (t.toLowerCase() != otherText.toLowerCase())
             return false;
-    }
 
-    return otherEnd == other.text;
+    return true;
 }
 
 //==============================================================================
@@ -3227,6 +3230,14 @@ public:
             expect (spaced.trimEnd() == s);
             expect (spaced.endsWith (" "));
             expect (! s.endsWith (spaced));
+
+            // These bytes can only be passed on as they are when strings store UTF-8
+            if constexpr (std::is_same_v<String::CharPointerType, CharPointer_UTF8>)
+            {
+                expect (s.endsWith (StringRef (continuationBytes.data())));
+                expect (s.endsWithIgnoreCase (StringRef (continuationBytes.data())));
+                expect (spaced.trimCharactersAtEnd (" ").endsWith (StringRef (continuationBytes.data())));
+            }
         }
     }
 };
