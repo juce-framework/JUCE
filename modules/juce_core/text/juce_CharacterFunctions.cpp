@@ -889,10 +889,60 @@ private:
     {
         const Src text (reinterpret_cast<const typename Src::CharType*> (source.c_str()));
 
+        expectRangesAreReadWithinBounds<Src> (source);
+
         testCopies<CharPointer_ASCII> (text, source.size());
         testCopies<CharPointer_UTF8>  (text, source.size());
         testCopies<CharPointer_UTF16> (text, source.size());
         testCopies<CharPointer_UTF32> (text, source.size());
+    }
+
+    template <typename Src, typename SourceString>
+    void expectRangesAreReadWithinBounds (const SourceString& source)
+    {
+        using SrcChar = typename Src::CharType;
+
+        for (size_t numCodeUnits = 0; numCodeUnits <= source.size(); ++numCodeUnits)
+        {
+            std::vector<SrcChar> terminated (numCodeUnits + 1);
+            memcpy (terminated.data(), source.data(), numCodeUnits * sizeof (SrcChar));
+            const Src terminatedStart (terminated.data()), terminatedEnd (terminated.data() + numCodeUnits);
+
+            std::vector<juce_wchar> expectedCharacters;
+
+            for (auto t = terminatedStart; t.isNotEmpty();)
+                expectedCharacters.push_back (t.getAndAdvance());
+
+            const auto expectRangeIsReadWithinBounds = [&] (Src start, Src end)
+            {
+                std::vector<juce_wchar> characters;
+                CharacterFunctions::forEachCharacterInRange (start, end, [&] (juce_wchar character) { characters.push_back (character); });
+
+                expect (characters == expectedCharacters);
+                expectEquals ((int) CharacterFunctions::lengthUpTo (start, end), (int) expectedCharacters.size());
+
+                String appended ("x"), expectedAppended ("x");
+                appended.appendCharPointer (start, end);
+                expectedAppended.appendCharPointer (terminatedStart, terminatedEnd);
+                expect (appended == expectedAppended);
+
+                if constexpr (! std::is_same_v<Src, CharPointer_ASCII>)
+                    expect (String (start, end) == String (terminatedStart, terminatedEnd));
+            };
+
+            // This range ends where its allocation does, so that a memory checker reports
+            // any read past the end of it.
+            const auto exactRange = std::make_unique<SrcChar[]> (numCodeUnits);
+            memcpy (exactRange.get(), source.data(), numCodeUnits * sizeof (SrcChar));
+            expectRangeIsReadWithinBounds (Src (exactRange.get()), Src (exactRange.get() + numCodeUnits));
+
+            // This range is followed by the rest of the text, which must not affect the result
+            const Src sourceStart (reinterpret_cast<const SrcChar*> (source.data()));
+            expectRangeIsReadWithinBounds (sourceStart, Src (sourceStart.getAddress() + numCodeUnits));
+
+            if constexpr (std::is_same_v<Src, CharPointer_UTF8>)
+                expect (String (source.substr (0, numCodeUnits)) == String (terminatedStart));
+        }
     }
 
     template <typename Dest, typename Src>

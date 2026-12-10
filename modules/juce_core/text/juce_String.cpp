@@ -86,17 +86,23 @@ public:
         return CharPointerType (unalignedPointerCast<CharType*> (bytes + offsetof (StringHolder, text)));
     }
 
-    template <typename CharPointer, typename ShouldContinueFn>
-    static CharPointerType createFromCharPointerWhile (const CharPointer text, ShouldContinueFn&& shouldContinueFn)
+    template <class CharPointer>
+    static CharPointerType createFromCharPointer (const CharPointer text)
     {
-        if (text.getAddress() == nullptr || text.isEmpty())
+        return createFromCharPointer (text, std::numeric_limits<size_t>::max());
+    }
+
+    template <class CharPointer>
+    static CharPointerType createFromCharPointer (const CharPointer text, size_t maxChars)
+    {
+        if (maxChars == 0 || text.getAddress() == nullptr || text.isEmpty())
             return CharPointerType (emptyString.text);
 
         auto pos = text;
         size_t numChars = 0;
         size_t bytesNeeded = sizeof (CharType);
 
-        while (shouldContinueFn (pos, numChars) && ! pos.isEmpty())
+        while (numChars < maxChars && ! pos.isEmpty())
         {
             bytesNeeded += CharPointerType::getBytesRequiredFor (pos.getAndAdvance());
             ++numChars;
@@ -108,29 +114,33 @@ public:
     }
 
     template <class CharPointer>
-    static CharPointerType createFromCharPointer (const CharPointer text)
+    static CharPointerType createByEncodingRange (const CharPointer start, const CharPointer end)
     {
-        return createFromCharPointer (text, std::numeric_limits<size_t>::max());
-    }
-
-    template <class CharPointer>
-    static CharPointerType createFromCharPointer (const CharPointer text, size_t maxChars)
-    {
-        if (maxChars == 0)
+        if (start.getAddress() == nullptr)
             return CharPointerType (emptyString.text);
 
-        return createFromCharPointerWhile (text, [maxChars] (auto, size_t numChars) { return numChars < maxChars; });
+        size_t bytesNeeded = 0;
+        CharacterFunctions::forEachCharacterInRange (start, end, [&] (juce_wchar c) { bytesNeeded += CharPointerType::getBytesRequiredFor (c); });
+
+        if (bytesNeeded == 0)
+            return CharPointerType (emptyString.text);
+
+        const auto dest = createUninitialisedBytes (bytesNeeded + sizeof (CharType));
+        auto writer = dest;
+        CharacterFunctions::forEachCharacterInRange (start, end, [&] (juce_wchar c) { writer.write (c); });
+        writer.writeNull();
+        return dest;
     }
 
     template <class CharPointer>
     static CharPointerType createFromCharPointer (const CharPointer start, const CharPointer end)
     {
-        return createFromCharPointerWhile (start, [end] (auto pos, size_t) { return pos < end; });
+        return createByEncodingRange (start, end);
     }
 
     static CharPointerType createFromCharPointer (const CharPointerType start, const CharPointerType end)
     {
-        if (start.getAddress() == nullptr || start.isEmpty())
+        if (start.getAddress() == nullptr || end <= start || start.isEmpty())
             return CharPointerType (emptyString.text);
 
         auto numBytes = (size_t) (reinterpret_cast<const char*> (end.getAddress())
@@ -143,8 +153,7 @@ public:
 
     static CharPointerType createFromFixedLength (const char* const src, const size_t numChars)
     {
-        const auto end = CharPointer_UTF8 (src + numChars);
-        return createFromCharPointerWhile (CharPointer_UTF8 (src), [end] (auto pos, size_t) { return pos < end; });
+        return createByEncodingRange (CharPointer_UTF8 (src), CharPointer_UTF8 (src + numChars));
     }
 
     //==============================================================================
