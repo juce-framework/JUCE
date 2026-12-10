@@ -246,6 +246,18 @@ public:
         return CharacterFunctions::getBytesRequiredFor<CharPointer_UTF8> (text);
     }
 
+    /** Returns the number of bytes that would be needed to represent the given
+        string in this encoding format.
+        The value returned does NOT include the terminating null character.
+
+        This is the number of bytes that the string holds, whether or not they are
+        well-formed.
+    */
+    static size_t getBytesRequiredFor (CharPointer_UTF8 text) noexcept
+    {
+        return strlen (text.data);
+    }
+
     /** Returns a pointer to the null character that terminates this string. */
     CharPointer_UTF8 findTerminatingNull() const noexcept
     {
@@ -317,6 +329,40 @@ public:
     size_t writeWithDestByteLimit (const CharPointer src, const size_t maxDestBytes) noexcept
     {
         return CharacterFunctions::copyWithDestByteLimit (*this, src, maxDestBytes);
+    }
+
+    /** Copies a source string to this pointer, advancing this pointer as it goes.
+        The maxDestBytes parameter specifies the maximum number of bytes that can be written
+        to the destination buffer before stopping.
+
+        The source's bytes are copied as they are, whether or not they are well-formed, up
+        to the last whole character that fits. If maxDestBytes is zero, nothing is written
+        and zero is returned.
+    */
+    size_t writeWithDestByteLimit (const CharPointer_UTF8 src, const size_t maxDestBytes) noexcept
+    {
+        if (maxDestBytes == 0)
+            return 0;
+
+        const auto maxBytesBeforeNull = maxDestBytes - 1;
+        auto end = src;
+
+        while (end.isNotEmpty())
+        {
+            const auto next = end + 1;
+
+            if (maxBytesBeforeNull < (size_t) (next.data - src.data))
+                break;
+
+            end = next;
+        }
+
+        const auto numBytes = (size_t) (end.data - src.data);
+        memcpy (data, src.data, numBytes);
+        data += numBytes;
+        writeNull();
+
+        return numBytes + 1;
     }
 
     /** Copies a source string to this pointer, advancing this pointer as it goes.

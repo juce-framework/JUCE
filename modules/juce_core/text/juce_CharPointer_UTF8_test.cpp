@@ -151,6 +151,48 @@ public:
             // beyond upper range
             expectEquals (doDeref (0xf4, 0x90, 0x80, 0x80), replacement);
         });
+
+        testCase ("A copy from UTF-8 with a byte limit keeps the source's bytes and stops at a whole character", [&]
+        {
+            // Well-formed characters of each length, then more continuation bytes than a lead
+            // byte asks for, then an overlong encoding.
+            const std::string source { "a\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x83\xc2\x81\x81\x81\xf0\x80\x80\x80" };
+
+            std::vector<size_t> characterOffsets { 0 };
+
+            for (CharPointer_UTF8 text (source.c_str()); text.isNotEmpty();)
+            {
+                ++text;
+                characterOffsets.push_back ((size_t) (text.getAddress() - source.c_str()));
+            }
+
+            constexpr auto unwritten = (char) 0x7f;
+
+            for (size_t limit = 0; limit <= source.size() + 2; ++limit)
+            {
+                std::string expected;
+
+                if (0 < limit)
+                {
+                    const auto numBytesBeforeNull = *std::find_if (characterOffsets.rbegin(),
+                                                                   characterOffsets.rend(),
+                                                                   [&] (size_t offset) { return offset < limit; });
+                    expected = source.substr (0, numBytesBeforeNull);
+                    expected.push_back (0);
+                }
+
+                const auto expectedNumBytesWritten = expected.size();
+
+                std::vector<char> buffer (source.size() + 2, unwritten);
+                CharPointer_UTF8 dest (buffer.data());
+                const auto numBytesWritten = dest.writeWithDestByteLimit (CharPointer_UTF8 (source.c_str()), limit);
+
+                expected.resize (buffer.size(), unwritten);
+
+                expectEquals ((int) numBytesWritten, (int) expectedNumBytesWritten);
+                expect (std::equal (buffer.begin(), buffer.end(), expected.begin(), expected.end()));
+            }
+        });
     }
 };
 
