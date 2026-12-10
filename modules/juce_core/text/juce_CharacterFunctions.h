@@ -363,15 +363,63 @@ public:
         return len;
     }
 
+    /** Calls a function with each character in a range, in order, stopping early at a null
+        character.
+
+        Nothing at or after the end of the range is read. A character that the end of the
+        range cuts short is read as though a null character followed it.
+    */
+    template <typename CharPointerType, typename Callback>
+    static void forEachCharacterInRange (CharPointerType start, const CharPointerType end, Callback&& callback)
+    {
+        using CharType = typename CharPointerType::CharType;
+
+        // No encoding needs more than four bytes for a character
+        constexpr size_t maxCodeUnitsPerCharacter = 4 / sizeof (CharType);
+
+        const auto getNumCodeUnitsLeft = [&]
+        {
+            return start < end ? (size_t) (end.getAddress() - start.getAddress()) : (size_t) 0;
+        };
+
+        while (maxCodeUnitsPerCharacter <= getNumCodeUnitsLeft())
+        {
+            const auto c = start.getAndAdvance();
+
+            if (c == 0)
+                return;
+
+            callback (c);
+        }
+
+        const auto numCodeUnitsLeft = getNumCodeUnitsLeft();
+
+        if (numCodeUnitsLeft == 0)
+            return;
+
+        // Reading a character can look at the code units after its first one, so the last
+        // few are read from a copy that ends in a null.
+        CharType lastCodeUnits[maxCodeUnitsPerCharacter] {};
+        memcpy (lastCodeUnits, start.getAddress(), numCodeUnitsLeft * sizeof (CharType));
+
+        for (CharPointerType t (lastCodeUnits);;)
+        {
+            const auto c = t.getAndAdvance();
+
+            if (c == 0)
+                return;
+
+            callback (c);
+        }
+    }
+
     /** Counts the number of characters in a given string, stopping if the count exceeds
         a specified end-pointer. */
     template <typename CharPointerType>
     static size_t lengthUpTo (CharPointerType start, const CharPointerType end) noexcept
     {
         size_t len = 0;
-
-        while (start < end && start.getAndAdvance() != 0)
-            ++len;
+        forEachCharacterInRange (start, end, [&] (juce_wchar) { ++len; });
 
         return len;
     }
