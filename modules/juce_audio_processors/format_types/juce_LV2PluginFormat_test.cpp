@@ -354,200 +354,120 @@ public:
 
         testCase ("All scheduled work is completed before teardown or changing realtime mode", [&]
         {
-            struct PluginData
+            static constexpr Seconds maximumTimeout { 30 };
+
+            struct MockPluginInstance
             {
-                LV2_Worker_Status work (LV2_Worker_Respond_Function respond, LV2_Worker_Respond_Handle target, uint32 size, const void* data)
+                void scheduleWorkLasting (uint32_t millis)
                 {
-                    if (workImpl != nullptr)
-                        return workImpl (respond, target, size, data);
-
-                    return LV2_WORKER_SUCCESS;
+                    scheduler->scheduleWork (sizeof (millis), &millis);
                 }
 
-                LV2_Worker_Status workResponse (uint32 size, const void* data)
-                {
-                    if (workResponseImpl != nullptr)
-                        return workResponseImpl (size, data);
-
-                    return LV2_WORKER_SUCCESS;
-                }
-
-                LV2_Worker_Status endRun()
-                {
-                    if (endRunImpl != nullptr)
-                        return endRunImpl();
-
-                    return LV2_WORKER_SUCCESS;
-                }
-
-                std::function<LV2_Worker_Status (LV2_Worker_Respond_Function, LV2_Worker_Respond_Handle, uint32, const void*)> workImpl;
-                std::function<LV2_Worker_Status (uint32, const void*)> workResponseImpl;
-                std::function<LV2_Worker_Status()> endRunImpl;
-
-                static LV2_Worker_Status work (LV2_Handle x,
+                static LV2_Worker_Status work (LV2_Handle handle,
                                                LV2_Worker_Respond_Function respond,
                                                LV2_Worker_Respond_Handle target,
-                                               uint32_t size,
+                                               uint32_t,
                                                const void* data)
                 {
-                    return static_cast<PluginData*> (x)->work (respond, target, size, data);
+                    std::this_thread::sleep_for (std::chrono::milliseconds (readUnaligned<uint32_t> (data)));
+                    auto& self = *static_cast<MockPluginInstance*> (handle);
+
+                    const ScopeGuard scope { [&]
+                    {
+                        const std::scoped_lock lock { self.mutex };
+                        self.workThread = std::this_thread::get_id();
+                        ++self.numWorkDone;
+                        self.condvar.notify_one();
+                    } };
+
+                    return respond (target, 0, nullptr);
                 }
 
-                static LV2_Worker_Status workResponse (LV2_Handle x, uint32_t size, const void* data)
+                static LV2_Worker_Status workResponse (LV2_Handle handle, uint32_t, const void*)
                 {
-                    return static_cast<PluginData*> (x)->workResponse (size, data);
+                    auto& self = *static_cast<MockPluginInstance*> (handle);
+                    ++self.numResponses;
+                    return LV2_WORKER_SUCCESS;
                 }
 
-                static LV2_Worker_Status endRun (LV2_Handle x)
+                static LV2_Worker_Status endRun (LV2_Handle handle)
                 {
-                    return static_cast<PluginData*> (x)->endRun();
+                    auto& self = *static_cast<MockPluginInstance*> (handle);
+                    ++self.numEndRuns;
+                    return LV2_WORKER_SUCCESS;
                 }
+
+                bool waitForNumWorkDone (int num)
+                {
+                    std::unique_lock lock { mutex };
+                    return condvar.wait_for (lock, maximumTimeout, [&] { return numWorkDone == num; });
+                }
+
+                std::mutex mutex;
+                std::condition_variable condvar;
+                int numWorkDone = 0, numResponses = 0, numEndRuns = 0;
+                std::thread::id workThread;
 
                 LV2_Worker_Interface worker { work, workResponse, endRun };
+                std::optional<WorkScheduler> scheduler { std::in_place, this, &worker };
             };
 
-            struct MockWorkSubmitter
+            const auto expectResponsesAndEndRuns = [&] (const MockPluginInstance& plugin,
+                                                        int numResponses,
+                                                        int numEndRuns)
             {
-                std::unique_ptr<PluginData> pluginData = std::make_unique<PluginData>();
-                WorkScheduler scheduler { pluginData.get(), &pluginData->worker };
-
-                LV2_Worker_Status schedule (uint32_t size, const void* data)
-                {
-                    return scheduler.scheduleWork (size, data);
-                }
+                expectEquals (plugin.numResponses, numResponses);
+                expectEquals (plugin.numEndRuns, numEndRuns);
             };
 
-            std::mutex mutex;
-            std::map<MockWorkSubmitter*, int> workDone;
-            int numResponses = 0, numEndRuns = 0;
-            int* workDoneForC = nullptr;
+            MockPluginInstance pluginA, pluginB, pluginC;
 
-            MockWorkSubmitter a, b;
+            // Each job should run on its own scheduler's worker thread.
+            pluginA.scheduleWorkLasting (50);
+            pluginB.scheduleWorkLasting (100);
+            pluginC.scheduleWorkLasting (50);
 
-            {
-                MockWorkSubmitter c;
+            // Should block this thread until the scheduled work is complete.
+            pluginC.scheduler->setNonRealtime (true);
+            expectEquals (pluginC.numWorkDone, 1);
+            expect (pluginC.workThread != std::this_thread::get_id());
 
-                for (auto* mock : { &a, &b, &c })
-                {
-                    mock->pluginData->workImpl = [&mutex, &workDone, mock] (auto respond, auto target, auto, const auto* data)
-                    {
-                        {
-                            const std::scoped_lock lock { mutex };
-                            ++workDone[mock];
-                        }
+            // Should run the next job immediately on the current thread.
+            pluginC.scheduleWorkLasting (0);
+            expectEquals (pluginC.numWorkDone, 2);
+            expect (pluginC.workThread == std::this_thread::get_id());
 
-                        const auto millis = *unalignedPointerCast<const uint32_t*> (data);
-                        std::this_thread::sleep_for (std::chrono::milliseconds (millis));
-                        return respond (target, 0, nullptr);
-                    };
+            // Destroying the scheduler should wait for any work that's still queued
+            // or running on the worker thread.
+            pluginC.scheduler->setNonRealtime (false);
+            pluginC.scheduleWorkLasting (100);
+            pluginC.scheduler.reset();
+            expectEquals (pluginC.numWorkDone, 3);
 
-                    mock->pluginData->workResponseImpl = [&] (auto, const auto*)
-                    {
-                        numResponses += 1;
-                        return LV2_WORKER_SUCCESS;
-                    };
+            // Responses should only be delivered when processResponses() is called.
+            expect (pluginA.waitForNumWorkDone (1));
+            expect (pluginB.waitForNumWorkDone (1));
+            expectResponsesAndEndRuns (pluginA, 0, 0);
+            expectResponsesAndEndRuns (pluginB, 0, 0);
+            expectResponsesAndEndRuns (pluginC, 0, 0);
 
-                    mock->pluginData->endRunImpl = [&]
-                    {
-                        ++numEndRuns;
-                        return LV2_WORKER_SUCCESS;
-                    };
-                }
+            pluginA.scheduler->processResponses();
+            expectResponsesAndEndRuns (pluginA, 1, 1);
+            expectResponsesAndEndRuns (pluginB, 0, 0);
+            expectResponsesAndEndRuns (pluginC, 0, 0);
 
-                std::ignore = std::async (std::launch::async, [&]
-                {
-                    uint32_t millis = 50;
-                    a.schedule (sizeof (millis), &millis);
+            pluginB.scheduler->processResponses();
+            expectResponsesAndEndRuns (pluginA, 1, 1);
+            expectResponsesAndEndRuns (pluginB, 1, 1);
+            expectResponsesAndEndRuns (pluginC, 0, 0);
 
-                    millis = 100;
-                    b.schedule (sizeof (millis), &millis);
-
-                    millis = 50;
-                    c.schedule (sizeof (millis), &millis);
-                });
-
-                c.scheduler.setNonRealtime (true);
-
-                {
-                    const std::scoped_lock lock { mutex };
-                    workDoneForC = &workDone[&c];
-                    expect (*workDoneForC == 1);
-                }
-
-                expect (numResponses == 0);
-                expect (numEndRuns == 0);
-
-                bool calledOnThisThread = false;
-
-                c.pluginData->workImpl = [&calledOnThisThread, tid = std::this_thread::get_id()] (auto respond, auto target, auto, const auto*)
-                {
-                    calledOnThisThread = std::this_thread::get_id() == tid;
-                    return respond (target, 0, nullptr);
-                };
-
-                c.schedule (0, nullptr);
-
-                expect (calledOnThisThread);
-
-                c.pluginData->workImpl = [&mutex, &workDone, &c] (auto respond, auto target, auto, const auto*)
-                {
-                    std::this_thread::sleep_for (std::chrono::milliseconds (100));
-
-                    {
-                        const std::scoped_lock lock { mutex };
-                        ++workDone[&c];
-                    }
-
-                    return respond (target, 0, nullptr);
-                };
-
-                c.scheduler.setNonRealtime (false);
-                c.schedule (0, nullptr);
-            }
-
-            {
-                const std::scoped_lock lock { mutex };
-                expect (*workDoneForC == 2);
-            }
-            expect (numResponses == 0);
-            expect (numEndRuns == 0);
-
-            std::ignore = std::async (std::launch::async, [&]
-            {
-                a.scheduler.processResponses();
-            });
-
-            {
-                const std::scoped_lock lock { mutex };
-                expect (*workDoneForC == 2);
-            }
-            expect (numResponses == 1);
-            expect (numEndRuns == 1);
-
-            std::ignore = std::async (std::launch::async, [&]
-            {
-                b.scheduler.processResponses();
-            });
-
-            {
-                const std::scoped_lock lock { mutex };
-                expect (*workDoneForC == 2);
-            }
-            expect (numResponses == 2);
-            expect (numEndRuns == 2);
-
-            std::ignore = std::async (std::launch::async, [&]
-            {
-                a.scheduler.processResponses();
-                b.scheduler.processResponses();
-            });
-
-            {
-                const std::scoped_lock lock { mutex };
-                expect (*workDoneForC == 2);
-            }
-            expect (numResponses == 2);
-            expect (numEndRuns == 4, "end_run is called after processing responses, even if there are no new responses");
+            // end_run is called after processing responses, even if there are
+            // no new responses to process.
+            pluginA.scheduler->processResponses();
+            pluginB.scheduler->processResponses();
+            expectResponsesAndEndRuns (pluginA, 1, 2);
+            expectResponsesAndEndRuns (pluginB, 1, 2);
+            expectResponsesAndEndRuns (pluginC, 0, 0);
         });
     }
 };
