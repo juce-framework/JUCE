@@ -64,6 +64,23 @@ public:
             expect ([nsString isEqualToString: nsStringLiteral ("Hello world!")]);
         }
 
+        beginTest ("A string that isn't well-formed UTF-8 converts to an NSString");
+        {
+            // A surrogate that isn't half of a pair, and a continuation byte with no lead byte
+            const auto unpairedSurrogate = String::charToString ((juce_wchar) 0xd800);
+            const std::string strayByte { "a\x81" "b" };
+            const String malformed (CharPointer_UTF8 (strayByte.data()),
+                                    CharPointer_UTF8 (strayByte.data() + strayByte.size()));
+
+            expect ([@"\ufffd" isEqualToString: juceStringToNS (unpairedSurrogate)]);
+            expect ([@"a\ufffdb" isEqualToString: juceStringToNS (malformed)]);
+
+            const CFUniquePtr<CFStringRef> cfString (malformed.toCFString());
+            expect ([@"a\ufffdb" isEqualToString: (NSString*) cfString.get()]);
+
+            expect (nsStringToJuce (juceStringToNS (malformed)) == String (CharPointer_UTF8 ("a\xef\xbf\xbd" "b")));
+        }
+
         beginTest ("StringArray");
         {
             const StringArray stringArray { "Hello world!", "this", "is", "a", "test" };
