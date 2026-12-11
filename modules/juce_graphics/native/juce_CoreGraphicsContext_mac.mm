@@ -240,7 +240,7 @@ private:
             if (content == nullptr)
                 return false;
 
-            const auto cgArea = makeCGRect (area);
+            const auto cgArea = makeCGRect (area.withY (height - area.getBottom()));
             auto* ciImage = [[CIImage imageWithCGImage: content.get()] imageByCroppingToRect: cgArea];
 
             if (ciImage == nullptr)

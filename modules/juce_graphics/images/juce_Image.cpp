@@ -1068,6 +1068,77 @@ public:
 
 static ImagePixelDataClippingTests imagePixelDataClippingTests;
 
+class NativeImageTests final : public UnitTest
+{
+public:
+    NativeImageTests()
+        : UnitTest ("NativeImageTests", UnitTestCategories::graphics)
+    {
+    }
+
+    void runTest() override
+    {
+        const Rectangle<int> bounds { 64, 32 };
+
+        testCase ("A Gaussian blur of part of a native image only changes that part", [&]
+        {
+            Image original { Image::ARGB, bounds.getWidth(), bounds.getHeight(), true, NativeImageType{} };
+
+            {
+                Graphics g { original };
+                g.setColour (Colours::red);
+                g.fillRect (bounds.reduced (6));
+            }
+
+            auto blurred = original.createCopy();
+
+            auto unchangedArea = bounds;
+            const auto blurredArea = unchangedArea.removeFromTop (bounds.getHeight() / 4);
+
+            blurred.getPixelData()->applyGaussianBlurEffectInArea (blurredArea, 4.0f);
+
+            expect (findMismatch (original.getClippedImage (blurredArea), blurred.getClippedImage (blurredArea)).isNotEmpty());
+            expectPixelsMatch (original.getClippedImage (unchangedArea), blurred.getClippedImage (unchangedArea));
+        });
+    }
+
+private:
+    void expectPixelsMatch (const Image& expected, const Image& actual)
+    {
+        const auto mismatch = findMismatch (expected, actual);
+        expect (mismatch.isEmpty(), mismatch);
+    }
+
+    static String findMismatch (const Image& expected, const Image& actual)
+    {
+        const Image::BitmapData expectedData { expected, Image::BitmapData::readOnly };
+        const Image::BitmapData actualData { actual, Image::BitmapData::readOnly };
+
+        // The renderers may round differently when premultiplying colours
+        const auto channelsMatch = [] (uint8 a, uint8 b) { return std::abs ((int) a - (int) b) <= 1; };
+
+        for (auto y = 0; y < expectedData.height; ++y)
+        {
+            for (auto x = 0; x < expectedData.width; ++x)
+            {
+                const auto* a = expectedData.getPixelPointer (x, y);
+                const auto* b = actualData.getPixelPointer (x, y);
+
+                if (! std::equal (a, a + expectedData.pixelStride, b, channelsMatch))
+                {
+                    return "Format " + String { expected.getFormat() } + " differs at " + Point { x, y }.toString()
+                           + ": expected " + expectedData.getPixelColour (x, y).toString()
+                           + ", actual " + actualData.getPixelColour (x, y).toString();
+                }
+            }
+        }
+
+        return {};
+    }
+};
+
+static NativeImageTests nativeImageTests;
+
 #endif
 
 } // namespace juce
