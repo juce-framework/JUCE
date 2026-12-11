@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-09-04T00:00:00Z",
+  "lastUpdated": "2026-12-11T00:00:00Z",
 
   "firstPartyPatterns": [
     "^modules/[^/]+/native/java(core|opt)?/"
@@ -213,8 +213,8 @@
       "licenseFile": "modules/juce_audio_devices/native/asio/LICENSE.txt",
       "homepage": "https://www.steinberg.net/developers",
       "supplier": "Organization: Steinberg Media Technologies GmbH",
-      "version": { "file": "modules/juce_audio_devices/native/asio/asio.h",
-                   "patterns": ["Steinberg Audio Stream I/O API v([\\d.]+)"] } },
+      "version": { "file": "modules/juce_audio_devices/native/asio/JUCE_UPSTREAM.txt",
+                   "patterns": ["Version:\\s+(\\S+)"] } },
 
     { "name": "VST3 SDK",
       "module": "juce_audio_processors_headless",

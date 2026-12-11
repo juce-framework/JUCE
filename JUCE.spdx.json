@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "JUCE-9.0.8",
-  "documentNamespace": "https://juce.com/spdx/JUCE-9.0.8-5933e0f36a1f",
+  "documentNamespace": "https://juce.com/spdx/JUCE-9.0.8-4080b7d70916",
   "creationInfo": {
-    "created": "2026-09-04T00:00:00Z",
+    "created": "2026-12-11T00:00:00Z",
     "creators": [
       "Tool: generate_sbom.py",
       "Organization: Raw Material Software Limited"
@@ -704,19 +704,19 @@
     {
       "name": "ASIO SDK",
       "SPDXID": "SPDXRef-juce-audio-devices.asio-sdk",
-      "versionInfo": "2.3",
+      "versionInfo": "2.3.5",
       "supplier": "Organization: Steinberg Media Technologies GmbH",
       "downloadLocation": "https://www.steinberg.net/developers",
       "filesAnalyzed": false,
       "licenseConcluded": "LicenseRef-Steinberg-ASIO OR GPL-3.0-only",
       "licenseDeclared": "LicenseRef-Steinberg-ASIO OR GPL-3.0-only",
       "copyrightText": "NOASSERTION",
-      "sourceInfo": "Vendored at modules/juce_audio_devices/native/asio in the JUCE source tree",
+      "sourceInfo": "Vendored at modules/juce_audio_devices/native/asio in the JUCE source tree; provenance and local modifications are documented in JUCE_UPSTREAM.txt",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:generic/asio-sdk@2.3"
+          "referenceLocator": "pkg:generic/asio-sdk@2.3.5"
         }
       ]
     },
@@ -1575,7 +1575,7 @@
     {
       "licenseId": "LicenseRef-Steinberg-ASIO",
       "name": "Steinberg ASIO SDK Licence",
-      "extractedText": "//-----------------------------------------------------------------------------\n// LICENSE\n// (c) 2025, Steinberg Media Technologies GmbH, All Rights Reserved\n//-----------------------------------------------------------------------------\nThis license applies only to files referencing this license,\nfor other files of the Software Development Kit the respective embedded license text\nis applicable.\n\nThis Software Development Kit is licensed under the terms of the Steinberg ASIO License,\nor alternatively under the terms of the General Public License (GPL) Version 3.\nYou may use the Software Development Kit according to either of these licenses as it is\nmost appropriate for your project on a case-by-case basis (commercial or not).\n\na) Proprietary Steinberg ASIO License\nThe Software Development Kit may not be distributed in parts or its entirety\nwithout prior written agreement by Steinberg Media Technologies GmbH.\nThe SDK must not be used to re-engineer or manipulate any technology used\nin any Steinberg or Third-party application or software module,\nunless permitted by law.\nNeither the name of the Steinberg Media Technologies GmbH nor the names of its\ncontributors may be used to endorse or promote products derived from this\nsoftware without specific prior written permission.\nBefore publishing a software under the proprietary license, you need to obtain a copy\nof the License Agreement signed by Steinberg Media Technologies GmbH.\nThe Steinberg ASIO SDK License Agreement can be found at:\nwww.steinberg.net/en/company/developers.html\n\nTHE SDK IS PROVIDED BY STEINBERG MEDIA TECHNOLOGIES GMBH \"AS IS\" AND\nANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED\nWARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.\nIN NO EVENT SHALL STEINBERG MEDIA TECHNOLOGIES GMBH BE LIABLE FOR ANY DIRECT,\nINDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,\nBUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,\nDATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF\nLIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE\nOR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED\nOF THE POSSIBILITY OF SUCH DAMAGE.\n\nb) General Public License (GPL) Version 3\nDetails of these licenses can be found at: www.gnu.org/licenses/gpl-3.0.html\n\nBest Practice recommendation:\nPlease refer to the Steinberg ASIO usage guidelines for the use of ASIO, ASIO logo and ASIO\ncompatible logos.\n//----------------------------------------------------------------------------------",
+      "extractedText": "//-----------------------------------------------------------------------------\n// LICENSE\n// (c) 2026, Steinberg Media Technologies GmbH, All Rights Reserved\n//-----------------------------------------------------------------------------\nThis license applies only to files referencing this license,\nfor other files of the Software Development Kit the respective embedded license text\nis applicable.\n\nThis Software Development Kit is licensed under the terms of the Steinberg ASIO License,\nor alternatively under the terms of the General Public License (GPL) Version 3.\nYou may use the Software Development Kit according to either of these licenses as it is\nmost appropriate for your project on a case-by-case basis (commercial or not).\n\na) Proprietary Steinberg ASIO License\nThe Software Development Kit may not be distributed in parts or its entirety\nwithout prior written agreement by Steinberg Media Technologies GmbH.\nThe SDK must not be used to re-engineer or manipulate any technology used\nin any Steinberg or Third-party application or software module,\nunless permitted by law.\nNeither the name of the Steinberg Media Technologies GmbH nor the names of its\ncontributors may be used to endorse or promote products derived from this\nsoftware without specific prior written permission.\nBefore publishing a software under the proprietary license, you need to obtain a copy\nof the License Agreement signed by Steinberg Media Technologies GmbH.\nThe Steinberg ASIO SDK License Agreement can be found at:\nwww.steinberg.net/en/company/developers.html\n\nTHE SDK IS PROVIDED BY STEINBERG MEDIA TECHNOLOGIES GMBH \"AS IS\" AND\nANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED\nWARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.\nIN NO EVENT SHALL STEINBERG MEDIA TECHNOLOGIES GMBH BE LIABLE FOR ANY DIRECT,\nINDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,\nBUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,\nDATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF\nLIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE\nOR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED\nOF THE POSSIBILITY OF SUCH DAMAGE.\n\nb) General Public License (GPL) Version 3\nDetails of these licenses can be found at: www.gnu.org/licenses/gpl-3.0.html\n\nBest Practice recommendation:\nPlease refer to the Steinberg ASIO usage guidelines for the use of ASIO, ASIO logo and ASIO\ncompatible logos.\n//----------------------------------------------------------------------------------",
       "seeAlsos": [
         "https://www.steinberg.net/en/company/developers.html"
       ]
