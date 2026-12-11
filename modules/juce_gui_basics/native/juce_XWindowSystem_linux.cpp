@@ -2591,7 +2591,8 @@ Cursor XWindowSystem::createCustomMouseCursorInfo (const Image& image, Point<int
 
         for (int y = 0; y < (int) imageH; ++y)
             for (int x = 0; x < (int) imageW; ++x)
-                *dest++ = image.getPixelAt (x, y).getARGB();
+                // XcursorImage pixels are premultiplied ARGB
+                *dest++ = image.getPixelAt (x, y).getPixelARGB().getInARGBMaskOrder();
 
         auto result = X11Symbols::getInstance()->xcursorImageLoadCursor (display, xcImage.get());
 
