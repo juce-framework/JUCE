@@ -61,6 +61,9 @@ public:
 
     void popAllSavedStates();
 
+    void suspendLayers();
+    void resumeLayers();
+
     void setDeviceContextTransform (AffineTransform transform);
     void resetDeviceContextTransform();
 
