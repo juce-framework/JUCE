@@ -1,0 +1,8 @@
+Upstream: https://www.steinberg.net/asiosdk
+Version:  2.3.5
+
+The files in this directory are unmodified copies from the ASIO SDK archive
+https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip
+
+asio.h, asiosys.h and iasiodrv.h are from the SDK's common directory, and
+LICENSE.txt is from its top-level directory.
