@@ -120,6 +120,19 @@ public:
         return pushedLayers.empty();
     }
 
+    void suspend (ComSmartPtr<ID2D1DeviceContext1> context) const
+    {
+        std::for_each (pushedLayers.rbegin(),
+                       pushedLayers.rend(),
+                       [&] (const auto& layer) { layer.pop (context); });
+    }
+
+    void resume (ComSmartPtr<ID2D1DeviceContext1> context) const
+    {
+        for (const auto& layer : pushedLayers)
+            layer.push (context);
+    }
+
     void fillGeometryWithNoLayersActive (ComSmartPtr<ID2D1DeviceContext1> ctx,
                                          ComSmartPtr<ID2D1Geometry> geo,
                                          ComSmartPtr<ID2D1Brush> brush)
@@ -694,6 +707,24 @@ void Direct2DGraphicsContext::Pimpl::popAllSavedStates()
 {
     while (! savedClientStates.empty())
         popSavedState();
+}
+
+void Direct2DGraphicsContext::Pimpl::suspendLayers()
+{
+    const auto context = getDeviceContext();
+
+    // The layers of each saved state were pushed after the layers of the state before it
+    std::for_each (savedClientStates.rbegin(),
+                   savedClientStates.rend(),
+                   [&] (const auto& state) { state->layers.suspend (context); });
+}
+
+void Direct2DGraphicsContext::Pimpl::resumeLayers()
+{
+    const auto context = getDeviceContext();
+
+    for (const auto& state : savedClientStates)
+        state->layers.resume (context);
 }
 
 void Direct2DGraphicsContext::Pimpl::setDeviceContextTransform (AffineTransform transform)

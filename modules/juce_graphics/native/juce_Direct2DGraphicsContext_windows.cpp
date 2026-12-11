@@ -1407,6 +1407,17 @@ Direct2DGraphicsContext::ScopedTransform::~ScopedTransform()
     pimpl.resetDeviceContextTransform();
 }
 
+Direct2DGraphicsContext::ScopedLayerSuspension::ScopedLayerSuspension (Direct2DGraphicsContext& ownerIn)
+    : owner (ownerIn)
+{
+    owner.getPimpl()->suspendLayers();
+}
+
+Direct2DGraphicsContext::ScopedLayerSuspension::~ScopedLayerSuspension()
+{
+    owner.getPimpl()->resumeLayers();
+}
+
 //==============================================================================
 //==============================================================================
 

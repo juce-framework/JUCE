@@ -230,6 +230,9 @@ private:
     template <typename Fn>
     bool applyEffectInArea (Rectangle<int>, Fn&&);
 
+    template <typename Fn>
+    bool applyEffectInArea (Context&, Rectangle<int>, Fn&&);
+
     void setBackupEnabled (bool) override;
     bool isBackupEnabled() const override;
     bool backupNow() override;
@@ -259,6 +262,7 @@ private:
     ComSmartPtr<ID2D1Device1> mostRecentDevice;
     std::map<ComSmartPtr<ID2D1Device1>, Pages> pagesForDevice;
     State state;
+    Context* activeContext = nullptr;
     bool sync = true;
 
     JUCE_LEAK_DETECTOR (Direct2DPixelData)

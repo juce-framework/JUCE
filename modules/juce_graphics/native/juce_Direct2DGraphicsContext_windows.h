@@ -103,6 +103,21 @@ public:
     bool startFrame (float dpiScale);
     void endFrame();
 
+    /*  Pops every clip and layer from the device context, and pushes them again when destroyed.
+        In between, the device context draws directly into the target. Popping a transparency
+        layer renders everything that has been drawn into it so far into the target.
+    */
+    struct [[nodiscard]] ScopedLayerSuspension
+    {
+        explicit ScopedLayerSuspension (Direct2DGraphicsContext&);
+        ~ScopedLayerSuspension();
+
+        Direct2DGraphicsContext& owner;
+
+        JUCE_DECLARE_NON_COPYABLE (ScopedLayerSuspension)
+        JUCE_DECLARE_NON_MOVEABLE (ScopedLayerSuspension)
+    };
+
     virtual Image createSnapshot() const { return {}; }
 
     uint64_t getFrameId() const override { return frame; }

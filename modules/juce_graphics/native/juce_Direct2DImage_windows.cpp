@@ -460,8 +460,11 @@ struct Direct2DPixelData::Context : public Direct2DImageContext
           self (selfIn),
           frameStarted (startFrame (1.0f))
     {
-        if (frameStarted)
-            self->state = State::drawing;
+        if (! frameStarted)
+            return;
+
+        self->state = State::drawing;
+        self->activeContext = this;
     }
 
     ~Context() override
@@ -469,6 +472,7 @@ struct Direct2DPixelData::Context : public Direct2DImageContext
         if (! frameStarted)
             return;
 
+        self->activeContext = nullptr;
         endFrame();
 
         self->state = State::outdated;
@@ -837,16 +841,25 @@ void Direct2DPixelData::initialiseBitmapData (Image::BitmapData& bitmap,
 template <typename Fn>
 bool Direct2DPixelData::applyEffectInArea (Rectangle<int> area, Fn&& configureEffect)
 {
-    const auto internalGraphicsContext = createNativeContext();
-
-    if (internalGraphicsContext == nullptr)
+    if (activeContext != nullptr)
     {
-        // Something when wrong while trying to create a device context with this image as a target
-        jassertfalse;
-        return false;
+        sendDataChangeMessage();
+        return applyEffectInArea (*activeContext, area, configureEffect);
     }
 
-    const auto context = internalGraphicsContext->getDeviceContext();
+    if (const auto internalContext = createNativeContext())
+        return applyEffectInArea (*internalContext, area, configureEffect);
+
+    // Something went wrong while trying to create a device context with this image as a target
+    jassertfalse;
+    return false;
+}
+
+template <typename Fn>
+bool Direct2DPixelData::applyEffectInArea (Context& graphicsContext, Rectangle<int> area, Fn&& configureEffect)
+{
+    const Direct2DGraphicsContext::ScopedLayerSuspension suspension { graphicsContext };
+    const auto context = graphicsContext.getDeviceContext();
 
     if (context == nullptr)
         return false;
