@@ -9536,6 +9536,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\..\..\modules\juce_audio_devices\native\asio\JUCE_UPSTREAM.txt">
+      <Filter>JUCE Modules\juce_audio_devices\native\asio</Filter>
+    </None>
     <None Include="..\..\..\..\modules\juce_audio_devices\native\asio\LICENSE.txt">
       <Filter>JUCE Modules\juce_audio_devices\native\asio</Filter>
     </None>

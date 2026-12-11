@@ -5692,6 +5692,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\Source\juce_icon.png"/>
+    <None Include="..\..\..\..\modules\juce_audio_devices\native\asio\JUCE_UPSTREAM.txt"/>
     <None Include="..\..\..\..\modules\juce_audio_devices\native\asio\LICENSE.txt"/>
     <None Include="..\..\..\..\modules\juce_audio_devices\native\oboe\src\common\README.md"/>
     <None Include="..\..\..\..\modules\juce_audio_devices\native\oboe\src\flowgraph\resampler\README.md"/>
