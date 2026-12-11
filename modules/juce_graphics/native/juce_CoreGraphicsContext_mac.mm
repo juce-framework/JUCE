@@ -53,18 +53,7 @@ public:
           // feels like something has gone wrong in Apple's code.
           data ((size_t) lineStride * (size_t) (jmax (1, height) + 1), clearImage)
     {
-        const auto colourSpaceName = (format == Image::SingleChannel) ? kCGColorSpaceGenericGrayGamma2_2
-                                                                      : kCGColorSpaceSRGB;
-
-        const detail::ColorSpacePtr colourSpace { CGColorSpaceCreateWithName (colourSpaceName) };
-
-        context.reset (CGBitmapContextCreate (data.getData(),
-                                              (size_t) width,
-                                              (size_t) height,
-                                              8,
-                                              (size_t) lineStride,
-                                              colourSpace.get(),
-                                              getCGImageFlags (format)));
+        context = createBitmapContext();
     }
 
     CoreGraphicsPixelData (const CoreGraphicsPixelData& other)
@@ -85,7 +74,11 @@ public:
     {
         freeCachedImageRef();
         sendDataChangeMessage();
-        return std::make_unique<CoreGraphicsContext> (context.get(), height);
+
+        // The clip region, transform and transparency layers of a graphics context are part of
+        // the state of its CGContext, and they shouldn't affect anything else that draws into
+        // this image.
+        return std::make_unique<CoreGraphicsContext> (createBitmapContext().get(), height);
     }
 
     void initialiseBitmapData (Image::BitmapData& bitmap,
@@ -269,6 +262,22 @@ private:
             [ciContext.get() drawImage: output inRect: cgArea fromRect: cgArea];
             return true;
         }
+    }
+
+    detail::ContextPtr createBitmapContext()
+    {
+        const auto colourSpaceName = (pixelFormat == Image::SingleChannel) ? kCGColorSpaceGenericGrayGamma2_2
+                                                                           : kCGColorSpaceSRGB;
+
+        const detail::ColorSpacePtr colourSpace { CGColorSpaceCreateWithName (colourSpaceName) };
+
+        return detail::ContextPtr { CGBitmapContextCreate (data.getData(),
+                                                           (size_t) width,
+                                                           (size_t) height,
+                                                           8,
+                                                           (size_t) lineStride,
+                                                           colourSpace.get(),
+                                                           getCGImageFlags (pixelFormat)) };
     }
 
     void freeCachedImageRef()
@@ -1261,6 +1270,78 @@ CGContextRef juce_getImageContext (const Image& image)
          return im;
      }
  }
+#endif
+
+//==============================================================================
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+class CoreGraphicsImageTests final : public UnitTest
+{
+public:
+    CoreGraphicsImageTests()
+        : UnitTest ("CoreGraphicsImageTests", UnitTestCategories::graphics)
+    {
+    }
+
+    void runTest() override
+    {
+        testCase ("A Graphics that is drawing into an image has no effect on a second Graphics for that image", [&]
+        {
+            const auto draw = [] (Image& image)
+            {
+                Graphics g { image };
+                g.setColour (Colours::yellow);
+                g.fillRect (image.getBounds().reduced (2).withWidth (20));
+            };
+
+            auto expected = createTestImage();
+            draw (expected);
+
+            auto image = createTestImage();
+
+            {
+                Graphics g { image };
+                g.reduceClipRegion (image.getBounds().reduced (8));
+                g.addTransform (AffineTransform::translation (5.0f, 3.0f));
+                g.beginTransparencyLayer (0.5f);
+                draw (image);
+                g.endTransparencyLayer();
+            }
+
+            expect (pixelsMatch (expected, image));
+        });
+    }
+
+private:
+    static Image createTestImage()
+    {
+        Image image { Image::ARGB, 64, 48, true, NativeImageType{} };
+
+        Graphics g { image };
+        g.setColour (Colours::red);
+        g.fillRect (4, 4, 20, 12);
+        g.setColour (Colours::orange);
+        g.fillRect (6, 34, 12, 10);
+
+        return image;
+    }
+
+    static bool pixelsMatch (const Image& a, const Image& b)
+    {
+        const Image::BitmapData dataA { a, Image::BitmapData::readOnly };
+        const Image::BitmapData dataB { b, Image::BitmapData::readOnly };
+
+        for (auto y = 0; y < dataA.height; ++y)
+            if (std::memcmp (dataA.getLinePointer (y), dataB.getLinePointer (y), (size_t) (dataA.width * dataA.pixelStride)) != 0)
+                return false;
+
+        return true;
+    }
+};
+
+static CoreGraphicsImageTests coreGraphicsImageTests;
+
 #endif
 
 }
