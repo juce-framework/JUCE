@@ -662,7 +662,7 @@ void Direct2DGraphicsContext::beginTransparencyLayer (float opacity)
 {
     JUCE_SCOPED_TRACE_EVENT_FRAME (etw::beginTransparencyLayer, etw::direct2dKeyword, getFrameId());
 
-    applyPendingClipList();
+    saveState();
 
     if (auto deviceContext = getPimpl()->getDeviceContext())
         currentState->pushTransparencyLayer (opacity);
@@ -672,8 +672,7 @@ void Direct2DGraphicsContext::endTransparencyLayer()
 {
     JUCE_SCOPED_TRACE_EVENT_FRAME (etw::endTransparencyLayer, etw::direct2dKeyword, getFrameId());
 
-    if (auto deviceContext = getPimpl()->getDeviceContext())
-        currentState->popTopLayer();
+    restoreState();
 }
 
 void Direct2DGraphicsContext::setFill (const FillType& fillType)
@@ -1535,6 +1534,100 @@ public:
             testTextGradientFillTransform (1.5f);
             testTextGradientFillTransform (1.0f);
         }
+
+        constexpr auto layerTargetDim = 64;
+        const Rectangle<int> topLeft { layerTargetDim / 2, layerTargetDim / 2 };
+        const auto topRight = topLeft.withX (topLeft.getRight());
+        const auto centre = topLeft.withCentre ({ layerTargetDim / 2, layerTargetDim / 2 });
+
+        beginTest ("Ending a transparency layer restores the state from before the layer began");
+        {
+            compareWithSoftwareRenderer (layerTargetDim, [&] (Graphics& g)
+            {
+                g.setColour (Colours::blue);
+                g.beginTransparencyLayer (0.5f);
+                g.setColour (Colours::red);
+                g.setOpacity (0.25f);
+                g.endTransparencyLayer();
+                g.fillRect (centre);
+            });
+
+            compareWithSoftwareRenderer (layerTargetDim, [&] (Graphics& g)
+            {
+                g.setColour (Colours::blue);
+                g.beginTransparencyLayer (0.5f);
+                g.addTransform (AffineTransform::translation (topLeft.getBottomRight()));
+                g.endTransparencyLayer();
+                g.fillRect (topLeft);
+            });
+
+            compareWithSoftwareRenderer (layerTargetDim, [&] (Graphics& g)
+            {
+                g.setColour (Colours::blue);
+                g.beginTransparencyLayer (0.5f);
+                g.reduceClipRegion (topLeft);
+                g.endTransparencyLayer();
+                g.fillAll();
+            });
+
+            constexpr auto fontHeight = 12.0f;
+
+            for (const auto& target : { Image { Image::ARGB, layerTargetDim, layerTargetDim, true, NativeImageType{} },
+                                        Image { Image::ARGB, layerTargetDim, layerTargetDim, true, SoftwareImageType{} } })
+            {
+                Graphics g { target };
+                g.setFont (FontOptions { fontHeight });
+                g.beginTransparencyLayer (0.5f);
+                g.setFont (FontOptions { fontHeight * 2.0f });
+                g.reduceClipRegion (topLeft);
+                g.endTransparencyLayer();
+
+                expectEquals (g.getCurrentFont().getHeight(), fontHeight);
+                expect (g.getClipBounds() == target.getBounds());
+            }
+        }
+
+        beginTest ("A clip region added inside a transparency layer ends when the layer ends");
+        {
+            compareWithSoftwareRenderer (layerTargetDim, [&] (Graphics& g)
+            {
+                g.beginTransparencyLayer (0.5f);
+                g.reduceClipRegion (topLeft);
+                g.fillAll (Colours::red);
+                g.endTransparencyLayer();
+                g.setColour (Colours::blue);
+                g.fillRect (centre);
+            });
+
+            compareWithSoftwareRenderer (layerTargetDim, [&] (Graphics& g)
+            {
+                g.beginTransparencyLayer (0.5f);
+                g.excludeClipRegion (topLeft);
+                g.fillAll (Colours::red);
+                g.endTransparencyLayer();
+                g.setColour (Colours::blue);
+                g.fillRect (centre);
+            });
+
+            compareWithSoftwareRenderer (layerTargetDim, [&] (Graphics& g)
+            {
+                g.beginTransparencyLayer (0.5f);
+                g.reduceClipRegion (centre);
+                g.fillAll (Colours::red);
+
+                g.beginTransparencyLayer (0.5f);
+                g.reduceClipRegion (topLeft);
+                g.fillAll (Colours::green);
+                g.endTransparencyLayer();
+
+                g.setColour (Colours::yellow);
+                g.fillRect (topRight);
+                g.endTransparencyLayer();
+
+                g.setColour (Colours::blue);
+                g.fillRect (topRight.withTrimmedBottom (centre.getY()));
+            });
+        }
     }
 
     static Image createEdgeMask (int sourceWidth,
@@ -1587,6 +1680,21 @@ public:
 
         const auto averageError = (double) accumulatedError / (double) numSamples;
         expect (std::abs (averageError) < 1.0 && maxAbsError < 10);
+    }
+
+    template <typename Draw>
+    void compareWithSoftwareRenderer (int targetDim, Draw&& draw)
+    {
+        Image targetNative { Image::ARGB, targetDim, targetDim, true, NativeImageType{} };
+        Image targetSoftware { Image::ARGB, targetDim, targetDim, true, SoftwareImageType{} };
+
+        for (auto* target : { &targetNative, &targetSoftware })
+        {
+            Graphics g { *target };
+            draw (g);
+        }
+
+        compareImages (targetNative, targetSoftware, 1, {});
     }
 
     void testGradientFillTransform (float scale)

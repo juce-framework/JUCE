@@ -371,11 +371,6 @@ public:
             layers.popOne (context);
     }
 
-    void popTopLayer()
-    {
-        layers.popOne (context);
-    }
-
     void setFont (const Font& newFont)
     {
         font = newFont;
