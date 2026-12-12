@@ -272,7 +272,7 @@ public:
         FLAC__stream_encoder_set_do_mid_side_stereo (encoder, numChannels == 2);
         FLAC__stream_encoder_set_loose_mid_side_stereo (encoder, numChannels == 2);
         FLAC__stream_encoder_set_channels (encoder, numChannels);
-        FLAC__stream_encoder_set_bits_per_sample (encoder, jmin ((unsigned int) 24, bitsPerSample));
+        FLAC__stream_encoder_set_bits_per_sample (encoder, bitsPerSample);
         FLAC__stream_encoder_set_sample_rate (encoder, (unsigned int) sampleRate);
         FLAC__stream_encoder_set_blocksize (encoder, blockSize);
         FLAC__stream_encoder_set_do_escape_coding (encoder, true);
@@ -418,13 +418,13 @@ FlacAudioFormat::~FlacAudioFormat() {}
 
 Array<int> FlacAudioFormat::getPossibleSampleRates()
 {
-    return { 8000, 11025, 12000, 16000, 22050, 32000, 44100, 48000,
-             88200, 96000, 176400, 192000, 352800, 384000 };
+    return { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100,
+             48000, 88200, 96000, 176400, 192000, 352800, 384000 };
 }
 
 Array<int> FlacAudioFormat::getPossibleBitDepths()
 {
-    return { 16, 24 };
+    return { 16, 24, 32 };
 }
 
 bool FlacAudioFormat::canDoStereo()     { return true; }
