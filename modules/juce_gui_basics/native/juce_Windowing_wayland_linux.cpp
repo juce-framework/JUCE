@@ -543,6 +543,9 @@ public:
         if (! shouldBeMinimised || toplevel == nullptr)
             return;
 
+        if (component.isCurrentlyModal() || component.isCurrentlyBlockedByAnotherModalComponent())
+            return;
+
         toplevel->requestMinimise();
         wantsMinimised = true;
     }
