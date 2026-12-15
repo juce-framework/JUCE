@@ -147,6 +147,11 @@ public:
         inner.audioDeviceStopped();
     }
 
+    void audioDeviceError (const String& errorMessage) override
+    {
+        inner.audioDeviceError (errorMessage);
+    }
+
 private:
     std::vector<const float*> storedInputChannels;
     std::vector<float*> storedOutputChannels;
@@ -1685,6 +1690,31 @@ public:
             ptr->restartDevices (newSr, newBs);
             expectEquals (numCalls, 1);
         }
+
+        beginTest ("AudioDeviceManager forwards device errors to registered callbacks");
+        {
+            AudioDeviceManager manager;
+            auto deviceType = std::make_unique<MockDeviceType> (mockAName);
+            auto* ptr = deviceType.get();
+            manager.addAudioDeviceType (std::move (deviceType));
+
+            expect (manager.initialiseWithDefaultDevices (2, 2).isEmpty());
+
+            MockCallback callback;
+            StringArray receivedErrors;
+            callback.error = [&] (const String& message) { receivedErrors.add (message); };
+            manager.addAudioCallback (&callback);
+
+            const String expectedError ("Device failed");
+            ptr->triggerDeviceError (expectedError);
+
+            expectEquals (receivedErrors.size(), 1);
+            expectEquals (receivedErrors[0], expectedError);
+
+            manager.removeAudioCallback (&callback);
+            ptr->triggerDeviceError ("Ignored after removal");
+            expectEquals (receivedErrors.size(), 1);
+        }
     }
 
 private:
@@ -1853,6 +1883,7 @@ private:
     {
         virtual ~Restartable() = default;
         virtual void restart (double newSr, int newBs) = 0;
+        virtual void triggerError (const String& message) = 0;
     };
 
     class MockDevice final : public AudioIODevice,
@@ -1925,6 +1956,12 @@ private:
             start (callback);
         }
 
+        void triggerError (const String& message) override
+        {
+            if (callback != nullptr)
+                callback->audioDeviceError (message);
+        }
+
         ListenerList<Restartable>& listeners;
         AudioIODeviceCallback* callback = nullptr;
         String outName, inName;
@@ -1982,6 +2019,11 @@ private:
             listeners.call ([&] (auto& l) { return l.restart (newSr, newBs); });
         }
 
+        void triggerDeviceError (const String& message)
+        {
+            listeners.call ([&] (auto& l) { l.triggerError (message); });
+        }
+
     private:
         const StringArray& getNames (bool isInput) const { return isInput ? inNames : outNames; }
 
@@ -1995,7 +2037,7 @@ private:
         std::function<void()> callback;
         std::function<void()> aboutToStart;
         std::function<void()> stopped;
-        std::function<void()> error;
+        std::function<void (const String&)> error;
 
         void audioDeviceIOCallbackWithContext (const float* const*,
                                                int,
@@ -2009,7 +2051,7 @@ private:
 
         void audioDeviceAboutToStart (AudioIODevice*) override { NullCheckedInvocation::invoke (aboutToStart); }
         void audioDeviceStopped()                     override { NullCheckedInvocation::invoke (stopped); }
-        void audioDeviceError (const String&)         override { NullCheckedInvocation::invoke (error); }
+        void audioDeviceError (const String& message) override { NullCheckedInvocation::invoke (error, message); }
     };
 
     void initialiseManager (AudioDeviceManager& manager)
