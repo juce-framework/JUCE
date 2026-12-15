@@ -140,6 +140,8 @@ private:
                 case PointingHandCursor:    c = [NSCursor pointingHandCursor]; break;
                 case LeftEdgeResizeCursor:  c = [NSCursor resizeLeftCursor]; break;
                 case RightEdgeResizeCursor: c = [NSCursor resizeRightCursor]; break;
+                case TopEdgeResizeCursor:   c = [NSCursor resizeUpCursor]; break;
+                case BottomEdgeResizeCursor: c = [NSCursor resizeDownCursor]; break;
                 case CrosshairCursor:       c = [NSCursor crosshairCursor]; break;
 
                 case CopyingCursor:
@@ -149,8 +151,6 @@ private:
                 }
 
                 case UpDownResizeCursor:
-                case TopEdgeResizeCursor:
-                case BottomEdgeResizeCursor:
                     if (NSCursor* m = fromHIServices ("resizenorthsouth"))
                         return m;
 
