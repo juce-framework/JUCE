@@ -93,6 +93,17 @@ bool TopLevelWindow::isUsingWindowsMultiTouch() const noexcept
     return canUseWindowsMultiTouch && (isOnDesktop() || ! isShowing());
 }
 
+void TopLevelWindow::setVisible (const bool shouldBeVisible)
+{
+    const WeakReference<Component> safePointer (this);
+
+    if (shouldBeVisible && ! isVisible() && isOnDesktop())
+        updateDesktopWindow();
+
+    if (safePointer != nullptr)
+        Component::setVisible (shouldBeVisible);
+}
+
 void TopLevelWindow::visibilityChanged()
 {
     if (isShowing())
@@ -184,23 +195,23 @@ void TopLevelWindow::recreateDesktopWindow()
 {
     if (isOnDesktop())
     {
-        Component::createDesktopWindow (getDesktopWindowOptions());
-
-        if (auto* peer = getPeer())
-            peer->setWindowsCanUseMultiTouch (canUseWindowsMultiTouch);
-
+        updateDesktopWindow();
         toFront (true);
     }
+}
+
+void TopLevelWindow::updateDesktopWindow()
+{
+    Component::createDesktopWindow (getDesktopWindowOptions());
+
+    if (auto* peer = getPeer())
+        peer->setWindowsCanUseMultiTouch (canUseWindowsMultiTouch);
 }
 
 void TopLevelWindow::addToDesktop()
 {
     shadower = nullptr;
-    Component::createDesktopWindow (getDesktopWindowOptions());
-
-    if (auto* peer = getPeer())
-        peer->setWindowsCanUseMultiTouch (canUseWindowsMultiTouch);
-
+    updateDesktopWindow();
     setDropShadowEnabled (isDropShadowEnabled()); // force an update to clear away any fake shadows if necessary
 }
 
