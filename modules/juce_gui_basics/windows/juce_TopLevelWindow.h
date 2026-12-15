@@ -174,6 +174,8 @@ public:
 
     //==============================================================================
     /** @internal */
+    void setVisible (bool shouldBeVisible) override;
+    /** @internal */
     std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override;
 
 protected:
@@ -208,6 +210,7 @@ private:
 
     void setWindowActive (bool);
     DesktopWindowOptions getDesktopWindowOptions() const;
+    void updateDesktopWindow();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TopLevelWindow)
 };
