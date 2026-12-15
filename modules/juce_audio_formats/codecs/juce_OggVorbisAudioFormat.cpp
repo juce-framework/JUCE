@@ -336,16 +336,21 @@ public:
     //==============================================================================
     bool writeSampleData (ConstChannelsSlice& source) override
     {
-        const auto numSamples = (int) source.getNumFramesRemaining();
+        // libvorbis puts a copy of the pending samples on the stack, so large writes must be split up.
+        // 1024 is the block size suggested by the vorbis_analysis_buffer() documentation.
+        constexpr int64 maxBlockSize = 1024;
 
         // Passing zero samples to vorbis_analysis_wrote() would mark the end of the stream
-        if (numSamples <= 0)
-            return true;
+        while (source.getNumFramesRemaining() > 0)
+        {
+            const auto numThisTime = (int) jmin (source.getNumFramesRemaining(), maxBlockSize);
 
-        float** const vorbisBuffer = vorbis_analysis_buffer (&vd, numSamples);
-        source.readSamplesInto ({ Span<float* const> (vorbisBuffer, (size_t) numChannels), numSamples });
+            float** const vorbisBuffer = vorbis_analysis_buffer (&vd, numThisTime);
+            source.readSamplesInto ({ Span<float* const> (vorbisBuffer, (size_t) numChannels), numThisTime });
 
-        writeSamples (numSamples);
+            writeSamples (numThisTime);
+        }
+
         return true;
     }
 
@@ -498,7 +503,87 @@ struct OggVorbisAudioFormatTests final : public UnitTest
             expect (writer == nullptr);
             expect (out != nullptr);
         }
+
+        testCase ("A large buffer can be written in a single call on a thread with a small stack", [&]
+        {
+            constexpr auto sampleRate = 48000.0;
+            constexpr auto numChannels = 2;
+            constexpr auto numSamples = 500'000;
+
+            AudioBuffer<float> source (numChannels, numSamples);
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                const auto phaseIncrement = MathConstants<double>::twoPi * 440.0 * (channel + 1) / sampleRate;
+
+                for (int i = 0; i < numSamples; ++i)
+                    source.setSample (channel, i, (float) (0.5 * std::sin (phaseIncrement * i)));
+            }
+
+            MemoryBlock block;
+            std::unique_ptr<OutputStream> out = std::make_unique<MemoryOutputStream> (block, false);
+
+            auto writer = format.createWriterFor (out, AudioFormatWriterOptions{}.withSampleRate (sampleRate)
+                                                                                 .withNumChannels (numChannels)
+                                                                                 .withBitsPerSample (32)
+                                                                                 .withQualityOptionIndex (10));
+            expect (writer != nullptr);
+
+            if (writer == nullptr)
+                return;
+
+            // A single channel of the source wouldn't fit on this stack
+            constexpr size_t stackSize = 512 * 1024;
+            static_assert (numSamples * sizeof (float) > stackSize);
+
+            WriterThread thread (*writer, &source, stackSize);
+            expect (thread.startThread());
+            thread.waitForThreadToExit();
+            expect (thread.succeeded);
+
+            writer.reset();
+
+            std::unique_ptr<AudioFormatReader> reader (format.createReaderFor (new MemoryInputStream (block, false), true));
+            expect (reader != nullptr);
+
+            if (reader == nullptr)
+                return;
+
+            expectEquals ((int) reader->numChannels, numChannels);
+            expectEquals (reader->lengthInSamples, (int64) numSamples);
+
+            AudioBuffer<float> result (numChannels, numSamples);
+            expect (reader->read (&result, 0, numSamples, 0, true, true));
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto maxError = 0.0f;
+
+                for (int i = 0; i < numSamples; ++i)
+                    maxError = jmax (maxError, std::abs (result.getSample (channel, i) - source.getSample (channel, i)));
+
+                expectLessThan (maxError, 0.05f);
+            }
+        });
     }
+
+private:
+    struct WriterThread final : public Thread
+    {
+        WriterThread (AudioFormatWriter& writerIn, const AudioBuffer<float>* sourceIn, size_t stackSize)
+            : Thread ("Ogg Vorbis writer test", stackSize), writer (writerIn), source (sourceIn)
+        {
+        }
+
+        void run() override
+        {
+            succeeded = writer.writeFromAudioSampleBuffer (*source, 0, source->getNumSamples());
+        }
+
+        AudioFormatWriter& writer;
+        const AudioBuffer<float>* source;
+        bool succeeded = false;
+    };
 };
 
 static const OggVorbisAudioFormatTests oggVorbisAudioFormatTests;
