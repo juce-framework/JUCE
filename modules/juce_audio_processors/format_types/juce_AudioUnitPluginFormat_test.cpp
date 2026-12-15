@@ -272,9 +272,304 @@ public:
             const auto layouts = AudioUnitHelpers::getAUChannelInfo (processor);
             expect (layouts == std::set { AudioUnitHelpers::Channels { 0, -1 } });
         }
+
+        runHostedParameterTests();
     }
 
 private:
+    //==============================================================================
+    /*  A minimal Audio Unit with a single parameter and no buses, that can be hosted without being
+        installed on the system.
+
+        Some plug-ins only publish their parameter list once they've been initialised. The late
+        variant of this Audio Unit does the same.
+    */
+    class FakeAudioUnit
+    {
+    public:
+        static constexpr AudioUnitParameterID paramID = 11;
+        static constexpr AudioUnitParameterValue defaultValue = 1.0f;
+
+        static std::unique_ptr<AudioPluginInstance> createInstance (bool publishesParametersLate)
+        {
+            [[maybe_unused]] static const auto registered = std::invoke ([]
+            {
+                for (const auto subType : { earlySubType, lateSubType })
+                {
+                    const AudioComponentDescription desc { kAudioUnitType_Effect,
+                                                           ByteOrder::bigEndianInt (subType),
+                                                           ByteOrder::bigEndianInt (manufacturer),
+                                                           0,
+                                                           0 };
+                    AudioComponentRegister (&desc, CFSTR ("JUCE: Fake Audio Unit"), 1, create);
+                }
+
+                return true;
+            });
+
+            PluginDescription description;
+            description.pluginFormatName = "AudioUnit";
+            description.fileOrIdentifier = String ("AudioUnit:Effects/aufx,") + (publishesParametersLate ? lateSubType : earlySubType) + "," + manufacturer;
+
+            AudioUnitPluginFormat format;
+            String error;
+            return format.createInstanceFromDescription (description, 44100.0, 512, error);
+        }
+
+    private:
+        static constexpr char manufacturer[] { "JcTs" };
+        static constexpr char earlySubType[] { "FkEr" };
+        static constexpr char lateSubType[] { "FkLt" };
+
+        static AudioComponentPlugInInterface* create (const AudioComponentDescription* desc)
+        {
+            auto* result = new FakeAudioUnit;
+            result->publishesParametersLate = desc->componentSubType == ByteOrder::bigEndianInt (lateSubType);
+            return &result->plugInInterface;
+        }
+
+        static FakeAudioUnit& get (void* self)
+        {
+            // The interface is the first member, so both have the same address
+            return *static_cast<FakeAudioUnit*> (self);
+        }
+
+        static OSStatus open (void*, AudioComponentInstance)    { return noErr; }
+        static OSStatus close (void* self)                      { delete &get (self); return noErr; }
+        static OSStatus initialise (void* self)                 { get (self).initialised = true;  return noErr; }
+        static OSStatus uninitialise (void* self)               { get (self).initialised = false; return noErr; }
+
+        static OSStatus addPropertyListener (void*, AudioUnitPropertyID, AudioUnitPropertyListenerProc, void*)
+        {
+            return noErr;
+        }
+
+        static OSStatus removePropertyListener (void*, AudioUnitPropertyID, AudioUnitPropertyListenerProc, void*)
+        {
+            return noErr;
+        }
+
+        static OSStatus getParameter (void* self, AudioUnitParameterID, AudioUnitScope, AudioUnitElement, AudioUnitParameterValue* value)
+        {
+            *value = get (self).value;
+            return noErr;
+        }
+
+        static OSStatus setParameter (void* self, AudioUnitParameterID, AudioUnitScope, AudioUnitElement, AudioUnitParameterValue value, UInt32)
+        {
+            get (self).value = value;
+            return noErr;
+        }
+
+        static OSStatus getPropertyInfo (void* self, AudioUnitPropertyID property, AudioUnitScope, AudioUnitElement, UInt32* size, Boolean* writable)
+        {
+            const auto setResult = [&] (size_t propertySize, bool isWritable)
+            {
+                if (size != nullptr)
+                    *size = (UInt32) propertySize;
+
+                if (writable != nullptr)
+                    *writable = isWritable;
+
+                return noErr;
+            };
+
+            switch (property)
+            {
+                case kAudioUnitProperty_ElementCount:   return setResult (sizeof (UInt32), false);
+                case kAudioUnitProperty_ParameterInfo:  return setResult (sizeof (AudioUnitParameterInfo), false);
+                case kAudioUnitProperty_ClassInfo:      return setResult (sizeof (CFPropertyListRef), true);
+
+                case kAudioUnitProperty_ParameterList:
+                    if (get (self).publishesParametersLate && ! get (self).initialised)
+                        return kAudioUnitErr_Uninitialized;
+
+                    return setResult (sizeof (AudioUnitParameterID), false);
+
+                default: break;
+            }
+
+            return kAudioUnitErr_InvalidProperty;
+        }
+
+        static OSStatus getProperty (void* self, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement element, void* data, UInt32* size)
+        {
+            if (const auto status = getPropertyInfo (self, property, scope, element, size, nullptr); status != noErr)
+                return status;
+
+            switch (property)
+            {
+                case kAudioUnitProperty_ElementCount:
+                    *static_cast<UInt32*> (data) = 0;
+                    return noErr;
+
+                case kAudioUnitProperty_ParameterList:
+                    *static_cast<AudioUnitParameterID*> (data) = paramID;
+                    return noErr;
+
+                case kAudioUnitProperty_ParameterInfo:
+                {
+                    AudioUnitParameterInfo info{};
+                    info.flags = kAudioUnitParameterFlag_HasCFNameString | kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable;
+                    info.cfNameString = CFSTR ("Fake Parameter");
+                    info.unit = kAudioUnitParameterUnit_Generic;
+                    info.maxValue = 1.0f;
+                    info.defaultValue = defaultValue;
+                    *static_cast<AudioUnitParameterInfo*> (data) = info;
+                    return noErr;
+                }
+
+                case kAudioUnitProperty_ClassInfo:
+                {
+                    const CFUniquePtr<CFNumberRef> number { CFNumberCreate (nullptr, kCFNumberFloat32Type, &get (self).value) };
+                    const void* key = CFSTR ("value");
+                    const void* value = number.get();
+                    *static_cast<CFPropertyListRef*> (data) = CFDictionaryCreate (nullptr, &key, &value, 1,
+                                                                                  &kCFTypeDictionaryKeyCallBacks,
+                                                                                  &kCFTypeDictionaryValueCallBacks);
+                    return noErr;
+                }
+
+                default: break;
+            }
+
+            return kAudioUnitErr_InvalidProperty;
+        }
+
+        static OSStatus setProperty (void* self, AudioUnitPropertyID property, AudioUnitScope, AudioUnitElement, const void* data, UInt32)
+        {
+            if (property != kAudioUnitProperty_ClassInfo)
+                return kAudioUnitErr_InvalidProperty;
+
+            const auto state = *static_cast<const CFDictionaryRef*> (data);
+            const auto number = static_cast<CFNumberRef> (CFDictionaryGetValue (state, CFSTR ("value")));
+            CFNumberGetValue (number, kCFNumberFloat32Type, &get (self).value);
+            return noErr;
+        }
+
+        static AudioComponentMethod lookup (SInt16 selector)
+        {
+            switch (selector)
+            {
+                case kAudioUnitInitializeSelect:                            return (AudioComponentMethod) initialise;
+                case kAudioUnitUninitializeSelect:                          return (AudioComponentMethod) uninitialise;
+                case kAudioUnitGetPropertyInfoSelect:                       return (AudioComponentMethod) getPropertyInfo;
+                case kAudioUnitGetPropertySelect:                           return (AudioComponentMethod) getProperty;
+                case kAudioUnitSetPropertySelect:                           return (AudioComponentMethod) setProperty;
+                case kAudioUnitAddPropertyListenerSelect:                   return (AudioComponentMethod) addPropertyListener;
+                case kAudioUnitRemovePropertyListenerWithUserDataSelect:    return (AudioComponentMethod) removePropertyListener;
+                case kAudioUnitGetParameterSelect:                          return (AudioComponentMethod) getParameter;
+                case kAudioUnitSetParameterSelect:                          return (AudioComponentMethod) setParameter;
+                default: break;
+            }
+
+            return nullptr;
+        }
+
+        AudioComponentPlugInInterface plugInInterface { open, close, lookup, nullptr };
+        AudioUnitParameterValue value = defaultValue;
+        bool initialised = false, publishesParametersLate = false;
+    };
+
+    using ParameterChange = std::variant<float, bool>;
+
+    struct ParameterEventRecorder final : public AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (AudioProcessor*, int, float value) override        { events.add (value); }
+        void audioProcessorChanged (AudioProcessor*, const ChangeDetails&) override             {}
+        void audioProcessorParameterChangeGestureBegin (AudioProcessor*, int) override          { events.add (false); }
+        void audioProcessorParameterChangeGestureEnd (AudioProcessor*, int) override            { events.add (true); }
+
+        Array<ParameterChange> events;
+    };
+
+    void runHostedParameterTests()
+    {
+        // The plug-in's notifications are delivered by the main run loop, which the tests can only
+        // run from the main thread.
+        if (CFRunLoopGetCurrent() != CFRunLoopGetMain())
+        {
+            logMessage ("Skipping the hosted parameter tests, because they must run on the main thread");
+            return;
+        }
+
+        const ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+
+        for (const auto late : { false, true })
+        {
+            const String suffix = late ? " (parameters published after initialisation)"
+                                       : " (parameters published on creation)";
+
+            testCase ("Changes made by the plug-in reach the host" + suffix, [&]
+            {
+                auto instance = FakeAudioUnit::createInstance (late);
+                expect (instance != nullptr);
+
+                if (instance == nullptr)
+                    return;
+
+                expectEquals (instance->getParameters().size(), late ? 0 : 1);
+                instance->prepareToPlay (44100.0, 512);
+                expectEquals (instance->getParameters().size(), 1);
+
+                ParameterEventRecorder recorder;
+                instance->addListener (&recorder);
+
+                AudioUnitEvent event{};
+                event.mArgument.mParameter = { getAudioUnit (*instance), FakeAudioUnit::paramID, kAudioUnitScope_Global, 0 };
+
+                event.mEventType = kAudioUnitEvent_BeginParameterChangeGesture;
+                AUEventListenerNotify (nullptr, nullptr, &event);
+
+                AUParameterSet (nullptr, nullptr, &event.mArgument.mParameter, 0.25f, 0);
+
+                event.mEventType = kAudioUnitEvent_EndParameterChangeGesture;
+                AUEventListenerNotify (nullptr, nullptr, &event);
+
+                const auto timeout = Time::getMillisecondCounter() + 2000;
+
+                while (! recorder.events.contains (true) && Time::getMillisecondCounter() < timeout)
+                    CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+
+                instance->removeListener (&recorder);
+
+                expect (recorder.events == Array<ParameterChange> { false, 0.25f, true });
+
+                if (auto* param = instance->getParameters().getFirst())
+                    expectEquals (param->getValue(), 0.25f);
+            });
+
+            testCase ("State restored before prepareToPlay is reflected by the host" + suffix, [&]
+            {
+                auto source = FakeAudioUnit::createInstance (late);
+                auto instance = FakeAudioUnit::createInstance (late);
+                expect (source != nullptr && instance != nullptr);
+
+                if (source == nullptr || instance == nullptr)
+                    return;
+
+                AudioUnitSetParameter (getAudioUnit (*source), FakeAudioUnit::paramID, kAudioUnitScope_Global, 0, 0.25f, 0);
+
+                MemoryBlock state;
+                source->getStateInformation (state);
+
+                instance->setStateInformation (state.getData(), (int) state.getSize());
+                instance->prepareToPlay (44100.0, 512);
+
+                expectEquals (instance->getParameters().size(), 1);
+
+                if (auto* param = instance->getParameters().getFirst())
+                    expectEquals (param->getValue(), 0.25f);
+            });
+        }
+    }
+
+    static AudioUnit getAudioUnit (AudioPluginInstance& instance)
+    {
+        return instance.getAudioUnitClient()->getAudioUnitHandle();
+    }
+
+    //==============================================================================
     struct MockAudioProcessor : public AudioProcessor
     {
         using AudioProcessor::AudioProcessor;

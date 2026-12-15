@@ -1338,8 +1338,16 @@ public:
                 if (AudioUnitInitialize (audioUnit) != noErr)
                     return false;
 
+                // Some plug-ins only publish their parameters once they've been initialised
                 if (! haveParameterList)
+                {
                     refreshParameterList();
+                    addParameterEventListeners();
+
+                    // The plug-in's state may have been restored before the parameters were created
+                    for (const auto& idAndParam : paramIDToParameter)
+                        idAndParam.second->syncCachedValue();
+                }
 
                 if (! syncBusLayouts (getBusesLayout(), true, ignore))
                 {
@@ -2065,6 +2073,16 @@ private:
         AUEventListenerCreate (eventListenerCallback, this, CFRunLoopGetMain(),
                                kCFRunLoopDefaultMode, 0, 0, &eventListenerRef);
 
+        addParameterEventListeners();
+
+        addPropertyChangeListener (kAudioUnitProperty_PresentPreset);
+        addPropertyChangeListener (kAudioUnitProperty_ParameterList);
+        addPropertyChangeListener (kAudioUnitProperty_Latency);
+        addPropertyChangeListener (kAudioUnitProperty_BypassEffect);
+    }
+
+    void addParameterEventListeners()
+    {
         for (auto* param : getParameters())
         {
             jassert (dynamic_cast<AUInstanceParameter*> (param) != nullptr);
@@ -2084,11 +2102,6 @@ private:
             event.mEventType = kAudioUnitEvent_EndParameterChangeGesture;
             AUEventListenerAddEventType (eventListenerRef, nullptr, &event);
         }
-
-        addPropertyChangeListener (kAudioUnitProperty_PresentPreset);
-        addPropertyChangeListener (kAudioUnitProperty_ParameterList);
-        addPropertyChangeListener (kAudioUnitProperty_Latency);
-        addPropertyChangeListener (kAudioUnitProperty_BypassEffect);
     }
 
     void addPropertyChangeListener (AudioUnitPropertyID type) const
