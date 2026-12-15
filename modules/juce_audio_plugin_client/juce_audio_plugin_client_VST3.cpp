@@ -1147,9 +1147,14 @@ public:
                 AudioProcessor::TrackProperties trackProperties;
 
                 {
-                    Vst::String128 channelName;
+                    Vst::String128 channelName{};
+
                     if (list->getString (Vst::ChannelContext::kChannelNameKey, channelName, sizeof (channelName)) == kResultTrue)
+                    {
+                        // Hosts may truncate a long name to fill the buffer, leaving no terminator
+                        channelName[std::size (channelName) - 1] = 0;
                         trackProperties.name = std::make_optional (toString (channelName));
+                    }
                 }
 
                 {
@@ -1258,6 +1263,12 @@ public:
                                                     [[maybe_unused]] Vst::ParamID& resultID) override
     {
        #if JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS
+        if (! isPositiveAndBelow ((int) channel, (int) std::size (midiControllerToParameter))
+            || ! isPositiveAndBelow ((int) midiControllerNumber, (int) std::size (midiControllerToParameter[0])))
+        {
+            return kResultFalse;
+        }
+
         resultID = midiControllerToParameter[channel][midiControllerNumber];
         return kResultTrue; // Returning false makes some hosts stop asking for further MIDI Controller Assignments
        #else
@@ -1590,11 +1601,13 @@ private:
         if (host == nullptr)
             return false;
 
-        Vst::String128 name;
+        Vst::String128 name{};
 
         if (host->getName (name) != kResultOk)
             return false;
 
+        // Hosts may fill the buffer with a long name, leaving no terminator
+        name[std::size (name) - 1] = 0;
         const auto hostName = toString (name);
         return hostName.contains ("Blue Cat's VST3 Host");
     }
@@ -1949,6 +1962,11 @@ private:
             if (detail::PluginUtilities::getHostType().type == PluginHostType::SteinbergCubase10)
                 cubase10Workaround.reset (new Cubase10WindowResizeWorkaround (*this));
            #endif
+
+           #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
+            if (detail::PluginUtilities::getHostType().isReaper())
+                reaperDpiChangeHandler.emplace (*this);
+           #endif
         }
 
         ~JuceVST3Editor() override = default; // NOLINT
@@ -1998,10 +2016,8 @@ private:
             systemWindow = parent;
 
            #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-            // Hosts may report the content scale either before or after attaching the view, so
-            // we need to record the DPI both here and in setContentScaleFactor()
-            if (owner->scaleManager.getHostScale().has_value())
-                dpiWhenHostScaleReported = getDpiOfDisplayUnderWindow (systemWindow);
+            if (reaperDpiChangeHandler.has_value())
+                reaperDpiChangeHandler->viewAttached();
            #endif
 
             createContentWrapperComponentIfNeeded();
@@ -2066,12 +2082,14 @@ private:
             if (component == nullptr)
                 return kResultTrue;
 
+            const auto requestedHostSize = createRectangle (*newSize);
+
            #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-            if (handleResizeForUnreportedDpiChange (createRectangle (*newSize)))
+            if (reaperDpiChangeHandler.has_value() && reaperDpiChangeHandler->handleResizeForUnreportedDpiChange (requestedHostSize))
                 return kResultTrue;
            #endif
 
-            const auto rounded = owner->scaleManager.convertFromHostBounds (createRectangle (*newSize)).toNearestIntEdges();
+            const auto rounded = owner->scaleManager.convertFromHostBounds (requestedHostSize).toNearestIntEdges();
             component->onSize (rounded.getWidth(), rounded.getHeight());
 
            #if JUCE_MAC
@@ -2224,11 +2242,15 @@ private:
                #endif
             });
 
-            applyHostScale (scaleToApply);
-
            #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-            refitHostWindowIfScaleWasInferred();
+            if (reaperDpiChangeHandler.has_value())
+            {
+                reaperDpiChangeHandler->applyScaleReportedByHost (scaleToApply);
+                return kResultTrue;
+            }
            #endif
+
+            owner->scaleManager.setHostScale (scaleToApply);
 
             return kResultTrue;
            #else
@@ -2453,18 +2475,64 @@ private:
             }
         }
 
-        void applyHostScale (float scale)
+       #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
+        Rectangle<int> getCurrentHostSize() const
         {
-           #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-            dpiWhenHostScaleReported = getDpiOfDisplayUnderWindow (systemWindow);
-           #endif
-
-            owner->scaleManager.setHostScale (scale);
+            return owner->scaleManager.convertToHostBounds (component->getSizeToContainChild().toFloat());
         }
 
-       #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-        /*  REAPER doesn't report a new content scale until the user has finished dragging its
-            window to a display with a different DPI. Before then:
+        struct WindowGeometry
+        {
+            WindowGeometry() = delete;
+
+            static HWND getTopLevelWindow (void* window)
+            {
+                const auto hwnd = static_cast<HWND> (window);
+                const auto root = GetAncestor (hwnd, GA_ROOT);
+
+                return root != nullptr ? root : hwnd;
+            }
+
+            static std::optional<Rectangle<int>> getTopLevelWindowBounds (void* window)
+            {
+                RECT rect{};
+
+                if (window == nullptr || ! GetWindowRect (getTopLevelWindow (window), &rect))
+                    return {};
+
+                return Rectangle<int>::leftTopRightBottom (rect.left, rect.top, rect.right, rect.bottom);
+            }
+
+            static std::optional<double> getDpiOfDisplayUnderBounds (Rectangle<int> physicalBounds)
+            {
+                if (auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (physicalBounds, true))
+                    return display->dpi;
+
+                return {};
+            }
+
+            static std::optional<double> getDpiOfDisplayUnderWindow (void* window)
+            {
+                if (const auto bounds = getTopLevelWindowBounds (window))
+                    return getDpiOfDisplayUnderBounds (*bounds);
+
+                return {};
+            }
+
+            static bool isCloserToScaledSize (Rectangle<int> requested, Rectangle<int> current, float scale)
+            {
+                const auto distanceFromRequested = [&] (Rectangle<float> r)
+                {
+                    return std::abs ((float) requested.getWidth() - r.getWidth())
+                         + std::abs ((float) requested.getHeight() - r.getHeight());
+                };
+
+                return distanceFromRequested (current.toFloat() * scale) < distanceFromRequested (current.toFloat());
+            }
+        };
+
+        /*  On Windows, REAPER doesn't report a new content scale until the user has finished
+            dragging its window to a display with a different DPI. Before then:
 
             1. The host scales its whole window by the ratio of the two DPIs and calls onSize()
                with a size that only approximates the size of the editor at the new scale. We
@@ -2474,78 +2542,64 @@ private:
             When the host does report the new scale its window still has the size that it chose
             in step 1, so the exact size is requested again.
         */
-        bool handleResizeForUnreportedDpiChange (Rectangle<int> requestedHostSize)
+        class ReaperDpiChangeHandler final
         {
-            if (! detail::PluginUtilities::getHostType().isReaper())
-                return false;
+        public:
+            explicit ReaperDpiChangeHandler (JuceVST3Editor& editorIn) : editor (editorIn) {}
 
-            if (const auto scale = getScaleImpliedByResize (requestedHostSize))
+            void viewAttached()
             {
-                sizeRequestedWithInferredScale = requestedHostSize;
-                applyHostScale (*scale);
-                return true;
+                // The scale may have been reported before the view had a window
+                if (editor.owner->scaleManager.getHostScale().has_value())
+                    dpiWhenHostScaleReported = WindowGeometry::getDpiOfDisplayUnderWindow (editor.systemWindow);
             }
 
-            return sizeRequestedWithInferredScale == requestedHostSize;
-        }
-
-        void refitHostWindowIfScaleWasInferred()
-        {
-            if (std::exchange (sizeRequestedWithInferredScale, std::nullopt).has_value() && component != nullptr)
-                component->resizeHostWindow();
-        }
-
-        std::optional<float> getScaleImpliedByResize (Rectangle<int> requestedHostSize) const
-        {
-            const auto hostScale = owner->scaleManager.getHostScale();
-            const auto dpi = getDpiOfDisplayUnderWindow (systemWindow);
-
-            if (! hostScale.has_value() || ! dpi.has_value() || ! dpiWhenHostScaleReported.has_value())
-                return {};
-
-            if (approximatelyEqual (*dpi, *dpiWhenHostScaleReported))
-                return {};
-
-            const auto dpiRatio = (float) (*dpi / *dpiWhenHostScaleReported);
-            const auto currentHostSize = owner->scaleManager.convertToHostBounds (component->getSizeToContainChild().toFloat());
-
-            if (! isCloserToScaledSize (requestedHostSize, currentHostSize, dpiRatio))
-                return {};
-
-            return *hostScale * dpiRatio;
-        }
-
-        static bool isCloserToScaledSize (Rectangle<int> requested, Rectangle<int> current, float scale)
-        {
-            const auto distanceFromRequested = [&] (Rectangle<float> r)
+            bool handleResizeForUnreportedDpiChange (Rectangle<int> requestedHostSize)
             {
-                return std::abs ((float) requested.getWidth() - r.getWidth())
-                     + std::abs ((float) requested.getHeight() - r.getHeight());
-            };
+                const auto hostScale = editor.owner->scaleManager.getHostScale();
+                const auto dpi = WindowGeometry::getDpiOfDisplayUnderWindow (editor.systemWindow);
 
-            return distanceFromRequested (current.toFloat() * scale) < distanceFromRequested (current.toFloat());
-        }
+                const auto hasDpiChanged = hostScale.has_value()
+                                           && dpi.has_value()
+                                           && dpiWhenHostScaleReported.has_value()
+                                           && ! approximatelyEqual (*dpi, *dpiWhenHostScaleReported);
 
-        static std::optional<double> getDpiOfDisplayUnderWindow (void* window)
-        {
-            if (window == nullptr)
-                return {};
+                if (hasDpiChanged)
+                {
+                    const auto dpiRatio = (float) (*dpi / *dpiWhenHostScaleReported);
 
-            const auto hwnd = static_cast<HWND> (window);
-            const auto root = GetAncestor (hwnd, GA_ROOT);
+                    if (WindowGeometry::isCloserToScaledSize (requestedHostSize, editor.getCurrentHostSize(), dpiRatio))
+                    {
+                        const auto scaleImpliedByResize = *hostScale * dpiRatio;
 
-            RECT rootRect{};
+                        sizeRequestedWithInferredScale = requestedHostSize;
+                        setHostScaleAndRecordDpi (scaleImpliedByResize);
+                        return true;
+                    }
+                }
 
-            if (! GetWindowRect (root != nullptr ? root : hwnd, &rootRect))
-                return {};
+                return sizeRequestedWithInferredScale == requestedHostSize;
+            }
 
-            const auto rootBounds = Rectangle<int>::leftTopRightBottom (rootRect.left, rootRect.top, rootRect.right, rootRect.bottom);
+            void applyScaleReportedByHost (float scale)
+            {
+                setHostScaleAndRecordDpi (scale);
 
-            if (auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (rootBounds, true))
-                return display->dpi;
+                if (std::exchange (sizeRequestedWithInferredScale, std::nullopt).has_value() && editor.component != nullptr)
+                    editor.component->resizeHostWindow();
+            }
 
-            return {};
-        }
+        private:
+            void setHostScaleAndRecordDpi (float scale)
+            {
+                dpiWhenHostScaleReported = WindowGeometry::getDpiOfDisplayUnderWindow (editor.systemWindow);
+                editor.owner->scaleManager.setHostScale (scale);
+            }
+
+            JuceVST3Editor& editor;
+            std::optional<double> dpiWhenHostScaleReported;
+            std::optional<Rectangle<int>> sizeRequestedWithInferredScale;
+        };
        #endif
 
         //==============================================================================
@@ -2553,8 +2607,7 @@ private:
         std::optional<ViewRect> lastReportedSize;
 
        #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-        std::optional<double> dpiWhenHostScaleReported;
-        std::optional<Rectangle<int>> sizeRequestedWithInferredScale;
+        std::optional<ReaperDpiChangeHandler> reaperDpiChangeHandler;
        #endif
 
         VSTComSmartPtr<JuceVST3EditController> owner;
@@ -2928,12 +2981,19 @@ public:
                              sizeof (uint64));
 
                 privateDataSize = ByteOrder::swapIfBigEndian (privateDataSize);
-                size -= privateDataSize + jucePrivDataIdentifierSize + sizeof (uint64);
 
-                if (privateDataSize > 0)
-                    setJucePrivateStateInformation (buffer + size, static_cast<int> (privateDataSize));
+                // The private data is preceded by a zero int64, and followed by its size and the identifier
+                const auto framingSize = jucePrivDataIdentifierSize + 2 * sizeof (uint64);
 
-                size -= sizeof (uint64);
+                if (framingSize <= size && privateDataSize <= size - framingSize)
+                {
+                    size -= privateDataSize + jucePrivDataIdentifierSize + sizeof (uint64);
+
+                    if (privateDataSize > 0)
+                        setJucePrivateStateInformation (buffer + size, static_cast<int> (privateDataSize));
+
+                    size -= sizeof (uint64);
+                }
             }
         }
 
@@ -2969,17 +3029,23 @@ public:
             MemoryBlock block (static_cast<size_t> (size));
 
             // turns out that Cubase 9 might give you the incorrect stream size :-(
-            Steinberg::int32 bytesRead = 1;
-            int len;
+            size_t len = 0;
 
-            for (len = 0; bytesRead > 0 && len < static_cast<int> (block.getSize()); len += bytesRead)
-                if (state->read (block.getData(), static_cast<int32> (block.getSize()), &bytesRead) != kResultOk)
+            while (len < block.getSize())
+            {
+                const auto remaining = (Steinberg::int32) (block.getSize() - len);
+                Steinberg::int32 bytesRead = 0;
+
+                if (state->read (addBytesToPointer (block.getData(), len), remaining, &bytesRead) != kResultOk || bytesRead <= 0)
                     break;
+
+                len += (size_t) jmin (bytesRead, remaining);
+            }
 
             if (len == 0)
                 return false;
 
-            block.setSize (static_cast<size_t> (len));
+            block.setSize (len);
 
             // Adobe Audition CS6 hack to avoid trying to use corrupted streams:
             if (detail::PluginUtilities::getHostType().isAdobeAudition())
@@ -3009,7 +3075,7 @@ public:
                 if (bytesRead <= 0 || (status != kResultTrue && ! detail::PluginUtilities::getHostType().isWavelab()))
                     break;
 
-                allData.write (buffer, static_cast<size_t> (bytesRead));
+                allData.write (buffer, (size_t) jmin (bytesRead, (Steinberg::int32) bytesPerBlock));
             }
         }
 
@@ -3464,8 +3530,11 @@ public:
         auto numInputBuses  = pluginInstance->getBusCount (true);
         auto numOutputBuses = pluginInstance->getBusCount (false);
 
-        if (numIns > numInputBuses || numOuts > numOutputBuses)
+        if (! isPositiveAndNotGreaterThan ((int) numIns, numInputBuses)
+            || ! isPositiveAndNotGreaterThan ((int) numOuts, numOutputBuses))
+        {
             return kResultFalse;
+        }
 
         // see the following documentation to understand the correct way to react to this callback
         // https://steinbergmedia.github.io/vst3_doc/vstinterfaces/classSteinberg_1_1Vst_1_1IAudioProcessor.html#ad3bc7bac3fd3b194122669be2a1ecc42
@@ -3689,6 +3758,14 @@ public:
         if ((processSetup.symbolicSampleSize == Vst::kSample64) != pluginInstance->isUsingDoublePrecision())
             return kResultFalse;
 
+        // The AudioProcessor and the channel remapping buffers are prepared for blocks up to this size
+        if (! isPositiveAndNotGreaterThan ((int) data.numSamples, preparedBlockSize))
+        {
+            // If this is hit, the host is trying to process more samples than it told us to prepare
+            jassertfalse;
+            return kResultFalse;
+        }
+
         if (data.processContext != nullptr)
         {
             processContext = *data.processContext;
@@ -3902,6 +3979,7 @@ private:
 
         bufferMapper.updateFromProcessor (p);
         bufferMapper.prepare (bufferSize);
+        preparedBlockSize = jmax (0, bufferSize);
     }
 
     //==============================================================================
@@ -3978,6 +4056,7 @@ private:
 
     MidiBuffer midiBuffer;
     ClientBufferMapper bufferMapper;
+    int preparedBlockSize = 0;
 
     bool active = false;
 

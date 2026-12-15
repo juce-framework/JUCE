@@ -320,6 +320,9 @@ Rect SVGElement::paintBoundingBox() const
     if(m_paintBoundingBox.isValid())
         return m_paintBoundingBox;
     m_paintBoundingBox = Rect::Empty;
+    juce::detail::LunaSvgLimits::ScopedBoundingBoxLevel level(rootElement()->limits());
+    if(!level.isWithinLimit())
+        return m_paintBoundingBox;
     m_paintBoundingBox = strokeBoundingBox();
     assert(m_paintBoundingBox.isValid());
     if(m_clipper) m_paintBoundingBox.intersect(m_clipper->clipBoundingBox(this));
@@ -417,6 +420,11 @@ Size SVGElement::currentViewportSize() const
         const auto& viewBox = element->viewBox();
         if(viewBox.value().isValid())
             return viewBox.value().size();
+        if(element->width().isPercent() && element->height().isPercent()) {
+            auto size = element->currentViewportSize();
+            return Size(element->width().value().value() * size.w / 100.f, element->height().value().value() * size.h / 100.f);
+        }
+
         LengthContext lengthContext(element);
         auto width = lengthContext.valueForLength(element->width());
         auto height = lengthContext.valueForLength(element->height());
@@ -428,6 +436,8 @@ Size SVGElement::currentViewportSize() const
 
 void SVGElement::cloneChildren(SVGElement* parentElement) const
 {
+    if(m_id == ElementID::Use)
+        return;
     for(const auto& child : m_children) {
         parentElement->addChild(child->clone(true));
     }
@@ -834,6 +844,8 @@ std::unique_ptr<SVGElement> SVGUseElement::cloneTargetElement(SVGElement* target
         parent = parent->parentElement();
     }
 
+    if(!rootElement()->limits().canCopyTargetOfUse(*this, *targetElement))
+        return nullptr;
     auto tagId = targetElement->id();
     if(tagId == ElementID::Symbol) {
         tagId = ElementID::Svg;
@@ -904,7 +916,7 @@ void SVGImageElement::render(SVGRenderState& state) const
     newState.endGroup(blendInfo);
 }
 
-static Bitmap loadImageResource(const std::string& href)
+static Bitmap loadImageResource(const std::string& href, const Document::ImageLoader& imageLoader)
 {
     if(href.compare(0, 5, "data:") == 0) {
         std::string_view input(href);
@@ -915,13 +927,15 @@ static Bitmap loadImageResource(const std::string& href)
         return juce_plutovg_surface_load_from_image_base64(input.data(), input.length());
     }
 
-    return juce_plutovg_surface_load_from_image_file(href.data());
+    if(imageLoader)
+        return imageLoader(href);
+    return Bitmap();
 }
 
 void SVGImageElement::parseAttribute(PropertyID id, const std::string& value)
 {
     if(id == PropertyID::Href) {
-        m_image = loadImageResource(value);
+        m_image = loadImageResource(value, document()->m_imageLoader);
     } else {
         SVGGraphicsElement::parseAttribute(id, value);
     }

@@ -124,6 +124,24 @@ static const LV2_Options_Option* findMatchingOption (const LV2_Options_Option* o
     return nullptr;
 }
 
+static uint32_t getEventSize (size_t bodySize)
+{
+    return lv2_atom_pad_size ((uint32_t) (sizeof (LV2_Atom_Event) + bodySize));
+}
+
+// The size of the patch:Set event that reports a parameter change to the host
+static uint32_t getPatchSetEventSize()
+{
+    const auto getPropertySize = [] (size_t valueSize)
+    {
+        return lv2_atom_pad_size ((uint32_t) (sizeof (LV2_Atom_Property_Body) + valueSize));
+    };
+
+    return getEventSize (sizeof (LV2_Atom_Object_Body)
+                         + getPropertySize (sizeof (LV2_URID))
+                         + getPropertySize (sizeof (float)));
+}
+
 class ParameterStorage final : private AudioProcessorListener
 {
 public:
@@ -199,6 +217,9 @@ public:
                           gestureBegan   = 1 << 1,
                           gestureEnded   = 1 << 2;
 
+    /*  The callback returns false if it couldn't handle a change. That change is kept, and is
+        passed to the callback again on the next call.
+    */
     template <typename Callback>
     void forEachChangedParameter (Callback&& callback)
     {
@@ -208,9 +229,12 @@ public:
                                     (bits & gestureBegan)   != 0,
                                     (bits & gestureEnded)   != 0 };
 
-            callback (*legacyParameters.getParamForIndex ((int) parameterIndex),
-                      indexToUridMap[parameterIndex],
-                      options);
+            if (! callback (*legacyParameters.getParamForIndex ((int) parameterIndex),
+                            indexToUridMap[parameterIndex],
+                            options))
+            {
+                stateCache.setBits (parameterIndex, bits);
+            }
         });
     }
 
@@ -364,7 +388,7 @@ public:
 
         const auto* object = reinterpret_cast<const LV2_Atom_Object*> (&event->body);
 
-        if (object->body.otype != mLV2_TIME__Position)
+        if (! lv2_shared::arePropertiesWithinObject (object) || object->body.otype != mLV2_TIME__Position)
             return;
 
         const LV2_Atom* atomFrame          = nullptr;
@@ -498,7 +522,7 @@ public:
     {
         // Note: Carla seems to have a bug (verified with the eg-fifths plugin) where
         // the output buffer size is incorrect on alternate calls.
-        forge.setBuffer (reinterpret_cast<char*> (outputData), outputData->atom.size);
+        forge.setBuffer (outputData, outputData != nullptr ? outputData->atom.size : 0);
     }
 
     void writeLatency (int value)
@@ -598,7 +622,12 @@ public:
 
     void run (uint32_t numSteps)
     {
-        // If this is hit, the host is trying to process more samples than it told us to prepare
+        if ((uint32_t) std::numeric_limits<int>::max() < numSteps)
+        {
+            jassertfalse;
+            return;
+        }
+
         jassert (static_cast<int> (numSteps) <= processor->getBlockSize());
 
         midi.clear();
@@ -688,6 +717,9 @@ public:
         auto* forge = ports.forge.get();
         lv2_shared::SequenceFrame sequence { forge, (uint32_t) 0 };
 
+        // Only whole events are written, so that the sequence never ends with part of an event
+        const auto hasSpaceFor = [&] (uint32_t eventSize) { return eventSize <= forge->size - forge->offset; };
+
         parameters.forEachChangedParameter ([&] (const AudioProcessorParameter& param,
                                                  LV2_URID paramUrid,
                                                  const ParameterStorage::Options& options)
@@ -703,6 +735,9 @@ public:
 
             if (options.parameterValue)
             {
+                if (! hasSpaceFor (getPatchSetEventSize()))
+                    return false;
+
                 lv2_atom_forge_frame_time (forge, 0);
 
                 lv2_shared::ObjectFrame object { forge, (uint32_t) 0, patchSetHelper.mLV2_PATCH__Set };
@@ -722,9 +757,12 @@ public:
 
             if (options.gestureEnd)
                 sendTouched (false);
+
+            return true;
         });
 
-        if (shouldSendStateChange.exchange (false))
+        // The flag is only cleared once there's room, so that the message is sent in a later block otherwise
+        if (hasSpaceFor (getEventSize (sizeof (LV2_Atom_Object_Body))) && shouldSendStateChange.exchange (false))
         {
             lv2_atom_forge_frame_time (forge, 0);
             lv2_shared::ObjectFrame { forge, (uint32_t) 0, mLV2_STATE__StateChanged };
@@ -733,6 +771,10 @@ public:
         for (const auto meta : midi)
         {
             const auto bytes = static_cast<uint32_t> (meta.numBytes);
+
+            if (! hasSpaceFor (getEventSize (bytes)))
+                continue;
+
             lv2_atom_forge_frame_time (forge, meta.samplePosition);
             lv2_atom_forge_atom (forge, bytes, mLV2_MIDI__MidiEvent);
             lv2_atom_forge_write (forge, meta.data, bytes);
@@ -794,7 +836,10 @@ public:
 
         String text (static_cast<const char*> (data), (size_t) size);
         MemoryBlock block;
-        block.fromBase64Encoding (text);
+
+        if (! block.fromBase64Encoding (text))
+            return LV2_STATE_ERR_UNKNOWN;
+
         processor->setStateInformation (block.getData(), (int) block.getSize());
 
         return LV2_STATE_SUCCESS;
@@ -1348,7 +1393,7 @@ private:
         // In the event that the plugin decides to send all of its parameters in one go,
         // we should ensure that the output buffer is large enough to accommodate, with some
         // extra room for the sequence header, MIDI messages etc.
-        const auto patchSetSizeBytes = 72;
+        const auto patchSetSizeBytes = (int) getPatchSetEventSize();
         const auto additionalSize = 8192;
         const auto atomPortMinSize = proc.getParameters().size() * patchSetSizeBytes + additionalSize;
 
@@ -1510,16 +1555,17 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor (uint32_t index)
 
             const lv2_shared::NumericAtomParser parser { *mapFeature };
             const auto blockLengthUrid = mapFeature->map (mapFeature->handle, LV2_BUF_SIZE__maxBlockLength);
-            const auto blockSize = parser.parseNumericOption<int64_t> (findMatchingOption (options, blockLengthUrid));
+            const auto blockSize = parser.parseNumericOption<double> (findMatchingOption (options, blockLengthUrid));
 
-            if (! blockSize.has_value())
+            // The comparisons are made before converting, as the option may hold any floating point value
+            if (! blockSize.has_value() || ! (1.0 <= *blockSize && *blockSize <= (double) std::numeric_limits<int>::max()))
             {
-                // The host doesn't specify a maximum block size
+                // The host doesn't specify a valid maximum block size
                 jassertfalse;
                 return nullptr;
             }
 
-            return new LV2PluginInstance { sampleRate, *blockSize, pathToBundle, *mapFeature };
+            return new LV2PluginInstance { sampleRate, (int64_t) *blockSize, pathToBundle, *mapFeature };
         },
         [] (LV2_Handle instance, uint32_t port, void* data)
         {
@@ -1533,6 +1579,12 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor (uint32_t index)
         [] (LV2_Handle instance) { static_cast<LV2PluginInstance*> (instance)->deactivate(); },
         [] (LV2_Handle instance)
         {
+           #if JUCE_LINUX || JUCE_BSD
+            ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+            SharedResourcePointer<detail::MessageThread> messageThread;
+            MessageManagerLock lock;
+           #endif
+
             JUCE_AUTORELEASEPOOL
             {
                 delete static_cast<LV2PluginInstance*> (instance);
@@ -1575,13 +1627,13 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor (uint32_t index)
     return &descriptor;
 }
 
-static std::optional<float> findScaleFactor (const LV2_URID_Map* symap, const LV2_Options_Option* options)
+static std::optional<float> findScaleFactor (const LV2_URID_Map& symap, const LV2_Options_Option* options)
 {
-    if (options == nullptr || symap == nullptr)
+    if (options == nullptr)
         return {};
 
-    const lv2_shared::NumericAtomParser parser { *symap };
-    const auto scaleFactorUrid = symap->map (symap->handle, LV2_UI__scaleFactor);
+    const lv2_shared::NumericAtomParser parser { symap };
+    const auto scaleFactorUrid = symap.map (symap.handle, LV2_UI__scaleFactor);
     const auto* scaleFactorOption = findMatchingOption (options, scaleFactorUrid);
     return parser.parseNumericOption<float> (scaleFactorOption);
 }
@@ -1842,7 +1894,20 @@ LV2_SYMBOL_EXPORT const LV2UI_Descriptor* lv2ui_descriptor (uint32_t index)
             auto* resizeFeature = findMatchingFeatureData<const LV2UI_Resize*> (features, LV2_UI__resize);
 
             const auto* symap = findMatchingFeatureData<const LV2_URID_Map*> (features, LV2_URID__map);
-            const auto scaleFactor = findScaleFactor (symap, findMatchingFeatureData<const LV2_Options_Option*> (features, LV2_OPTIONS__options));
+
+            if (symap == nullptr)
+            {
+                jassertfalse;
+                return nullptr;
+            }
+
+            if (widget == nullptr)
+            {
+                jassertfalse;
+                return nullptr;
+            }
+
+            const auto scaleFactor = findScaleFactor (*symap, findMatchingFeatureData<const LV2_Options_Option*> (features, LV2_OPTIONS__options));
 
             return new LV2UIInstance { pluginUri,
                                        bundlePath,

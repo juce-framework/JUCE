@@ -14,10 +14,6 @@
 
  ********************************************************************/
 
-#ifdef JUCE_MSVC
- #pragma warning (disable: 4456 4457 4459)
-#endif
-
 #include <stdlib.h>
 #include <limits.h>
 #include <math.h>
@@ -83,7 +79,7 @@ float _float32_unpack(long val){
 ogg_uint32_t *_make_words(char *l,long n,long sparsecount){
   long i,j,count=0;
   ogg_uint32_t marker[33];
-  ogg_uint32_t *r=(ogg_uint32_t*)_ogg_malloc((sparsecount?sparsecount:n)*sizeof(*r));
+  ogg_uint32_t *r=_ogg_malloc((sparsecount?sparsecount:n)*sizeof(*r));
   memset(marker,0,sizeof(marker));
 
   for(i=0;i<n;i++){
@@ -217,7 +213,7 @@ float *_book_unquantize(const static_codebook *b,int n,int *sparsemap){
     int quantvals;
     float mindel=_float32_unpack(b->q_min);
     float delta=_float32_unpack(b->q_delta);
-    float *r=(float*)_ogg_calloc(n*b->dim,sizeof(*r));
+    float *r=_ogg_calloc(n*b->dim,sizeof(*r));
 
     /* maptype 1 and 2 both use a quantized value vector, but
        different sizes */
@@ -314,7 +310,6 @@ int vorbis_book_init_encode(codebook *c,const static_codebook *s){
   return(0);
 }
 
-#if 0
 static ogg_uint32_t bitreverse(ogg_uint32_t x){
   x=    ((x>>16)&0x0000ffffUL) | ((x<<16)&0xffff0000UL);
   x=    ((x>> 8)&0x00ff00ffUL) | ((x<< 8)&0xff00ff00UL);
@@ -322,9 +317,8 @@ static ogg_uint32_t bitreverse(ogg_uint32_t x){
   x=    ((x>> 2)&0x33333333UL) | ((x<< 2)&0xccccccccUL);
   return((x>> 1)&0x55555555UL) | ((x<< 1)&0xaaaaaaaaUL);
 }
-#endif
 
-static int JUCE_CDECL sort32a(const void *a,const void *b){
+static int sort32a(const void *a,const void *b){
   return ( **(ogg_uint32_t **)a>**(ogg_uint32_t **)b)-
     ( **(ogg_uint32_t **)a<**(ogg_uint32_t **)b);
 }
@@ -332,7 +326,9 @@ static int JUCE_CDECL sort32a(const void *a,const void *b){
 /* decode codebook arrangement is more heavily optimized than encode */
 int vorbis_book_init_decode(codebook *c,const static_codebook *s){
   int i,j,n=0,tabn;
-  int *sortindex;
+  int *sortindex=NULL;
+  ogg_uint32_t *codes=NULL;
+  ogg_uint32_t **codep=NULL;
 
   memset(c,0,sizeof(*c));
 
@@ -357,10 +353,11 @@ int vorbis_book_init_decode(codebook *c,const static_codebook *s){
     by sorted bitreversed codeword to allow treeless decode. */
 
     /* perform sort */
-    ogg_uint32_t *codes=_make_words(s->lengthlist,s->entries,c->used_entries);
-    ogg_uint32_t **codep=(ogg_uint32_t**)alloca(sizeof(*codep)*n);
-
+    codes=_make_words(s->lengthlist,s->entries,c->used_entries);
     if(codes==NULL)goto err_out;
+
+    codep=_ogg_malloc(sizeof(*codep)*n);
+    if(codep==NULL)goto err_out;
 
     for(i=0;i<n;i++){
       codes[i]=bitreverse(codes[i]);
@@ -369,26 +366,32 @@ int vorbis_book_init_decode(codebook *c,const static_codebook *s){
 
     qsort(codep,n,sizeof(*codep),sort32a);
 
-    sortindex=(int*)alloca(n*sizeof(*sortindex));
-    c->codelist=(ogg_uint32_t*)_ogg_malloc(n*sizeof(*c->codelist));
+    sortindex=_ogg_malloc(n*sizeof(*sortindex));
+    if(sortindex==NULL)goto err_out;
+
+    c->codelist=_ogg_malloc(n*sizeof(*c->codelist));
+    if(c->codelist==NULL)goto err_out;
     /* the index is a reverse index */
     for(i=0;i<n;i++){
       int position=codep[i]-codes;
       sortindex[position]=i;
     }
+    _ogg_free(codep); codep=NULL;
 
     for(i=0;i<n;i++)
       c->codelist[sortindex[i]]=codes[i];
-    _ogg_free(codes);
+    _ogg_free(codes); codes=NULL;
 
     c->valuelist=_book_unquantize(s,n,sortindex);
-  c->dec_index=(int*)_ogg_malloc(n*sizeof(*c->dec_index));
+    c->dec_index=_ogg_malloc(n*sizeof(*c->dec_index));
+    if(c->dec_index==NULL)goto err_out;
 
     for(n=0,i=0;i<s->entries;i++)
       if(s->lengthlist[i]>0)
         c->dec_index[sortindex[n++]]=i;
 
-    c->dec_codelengths=(char*)_ogg_malloc(n*sizeof(*c->dec_codelengths));
+    c->dec_codelengths=_ogg_malloc(n*sizeof(*c->dec_codelengths));
+    if(c->dec_codelengths==NULL)goto err_out;
     c->dec_maxlength=0;
     for(n=0,i=0;i<s->entries;i++)
       if(s->lengthlist[i]>0){
@@ -396,13 +399,15 @@ int vorbis_book_init_decode(codebook *c,const static_codebook *s){
         if(s->lengthlist[i]>c->dec_maxlength)
           c->dec_maxlength=s->lengthlist[i];
       }
+    _ogg_free(sortindex); sortindex=NULL;
 
     if(n==1 && c->dec_maxlength==1){
       /* special case the 'single entry codebook' with a single bit
        fastpath table (that always returns entry 0 )in order to use
        unmodified decode paths. */
       c->dec_firsttablen=1;
-      c->dec_firsttable=(ogg_uint32_t*)_ogg_calloc(2,sizeof(*c->dec_firsttable));
+      c->dec_firsttable=_ogg_calloc(2,sizeof(*c->dec_firsttable));
+      if(c->dec_firsttable==NULL)goto err_out;
       c->dec_firsttable[0]=c->dec_firsttable[1]=1;
 
     }else{
@@ -411,7 +416,8 @@ int vorbis_book_init_decode(codebook *c,const static_codebook *s){
       if(c->dec_firsttablen>8)c->dec_firsttablen=8;
 
       tabn=1<<c->dec_firsttablen;
-      c->dec_firsttable=(ogg_uint32_t*)_ogg_calloc(tabn,sizeof(*c->dec_firsttable));
+      c->dec_firsttable=_ogg_calloc(tabn,sizeof(*c->dec_firsttable));
+      if(c->dec_firsttable==NULL)goto err_out;
 
       for(i=0;i<n;i++){
         if(c->dec_codelengths[i]<=c->dec_firsttablen){
@@ -453,6 +459,9 @@ int vorbis_book_init_decode(codebook *c,const static_codebook *s){
 
   return(0);
  err_out:
+  _ogg_free(sortindex);
+  _ogg_free(codep);
+  _ogg_free(codes);
   vorbis_book_clear(c);
   return(-1);
 }

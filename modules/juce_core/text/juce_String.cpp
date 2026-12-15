@@ -745,7 +745,7 @@ void String::appendCharPointer (const CharPointerType startOfTextToAppend,
         auto byteOffsetOfNull = getByteOffsetOfEnd();
         preallocateBytes ((size_t) extraBytesNeeded + byteOffsetOfNull);
 
-        auto* newStringStart = addBytesToPointer (text.getAddress(), (int) byteOffsetOfNull);
+        auto* newStringStart = addBytesToPointer (text.getAddress(), byteOffsetOfNull);
         memcpy (newStringStart, startOfTextToAppend.getAddress(), (size_t) extraBytesNeeded);
         CharPointerType (addBytesToPointer (newStringStart, extraBytesNeeded)).writeNull();
     }
@@ -1347,7 +1347,7 @@ struct StringCreationHelper
             allocatedBytes += jmax ((size_t) 8, allocatedBytes / 16);
             auto destOffset = (size_t) (((char*) dest.getAddress()) - (char*) result.getCharPointer().getAddress());
             result.preallocateBytes (allocatedBytes);
-            dest = addBytesToPointer (result.getCharPointer().getAddress(), (int) destOffset);
+            dest = addBytesToPointer (result.getCharPointer().getAddress(), destOffset);
         }
 
         dest.write (c);
@@ -2038,16 +2038,16 @@ struct StringEncodingConverter
 
         CharPointerType_Src text (source.getCharPointer());
         auto extraBytesNeeded = CharPointerType_Dest::getBytesRequiredFor (text) + sizeof (typename CharPointerType_Dest::CharType);
-        auto endOffset = (text.sizeInBytes() + 3) & ~3u; // the new string must be word-aligned or many Windows
-                                                         // functions will fail to read it correctly!
+        auto endOffset = (text.sizeInBytes() + 3) & ~(size_t) 3; // the new string must be word-aligned or many Windows
+                                                                 // functions will fail to read it correctly!
         source.preallocateBytes (endOffset + extraBytesNeeded);
         text = source.getCharPointer();
 
-        void* const newSpace = addBytesToPointer (text.getAddress(), (int) endOffset);
+        void* const newSpace = addBytesToPointer (text.getAddress(), endOffset);
         const CharPointerType_Dest extraSpace (static_cast<DestChar*> (newSpace));
 
        #if JUCE_DEBUG // This just avoids spurious warnings from valgrind about the uninitialised bytes at the end of the buffer.
-        auto bytesToClear = (size_t) jmin ((int) extraBytesNeeded, 4);
+        auto bytesToClear = jmin (extraBytesNeeded, (size_t) 4);
         zeromem (addBytesToPointer (newSpace, extraBytesNeeded - bytesToClear), bytesToClear);
        #endif
 

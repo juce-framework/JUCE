@@ -389,10 +389,9 @@ public:
 
         if (newNumSamples != size || newNumChannels != numChannels)
         {
-            auto allocatedSamplesPerChannel = ((size_t) newNumSamples + 3) & ~3u;
-            auto channelListSize = ((static_cast<size_t> (1 + newNumChannels) * sizeof (Type*)) + 15) & ~15u;
-            auto newTotalBytes = ((size_t) newNumChannels * (size_t) allocatedSamplesPerChannel * sizeof (Type))
-                                    + channelListSize + 32;
+            auto allocatedSamplesPerChannel = ((size_t) newNumSamples + 3) & ~(size_t) 3;
+            auto channelListSize = ((((size_t) newNumChannels + 1) * sizeof (Type*)) + 15) & ~(size_t) 15;
+            auto newTotalBytes = getTotalBytes (newNumChannels, allocatedSamplesPerChannel, channelListSize);
 
             if (keepExistingContent)
             {
@@ -438,8 +437,16 @@ public:
                 }
                 else
                 {
-                    allocatedBytes = newTotalBytes;
+                    // The existing data is freed before the new data is allocated, so the buffer
+                    // must be empty in case the allocation fails
+                    channels = static_cast<Type**> (preallocatedChannelSpace);
+                    channels[0] = nullptr;
+                    numChannels = 0;
+                    size = 0;
+                    allocatedBytes = 0;
+
                     allocatedData.allocate (newTotalBytes, clearExtraSpace || isClear);
+                    allocatedBytes = newTotalBytes;
                     channels = unalignedPointerCast<Type**> (allocatedData.get());
                 }
 
@@ -1167,6 +1174,28 @@ public:
 
 private:
     //==============================================================================
+    static size_t getTotalBytes (int numChans, size_t numSamplesPerChannel, size_t channelListSize)
+    {
+        constexpr auto maxNumBytes = std::numeric_limits<size_t>::max();
+        constexpr size_t numExtraBytes = 32;
+
+        if (numChans < 0)
+            detail::failToAllocate();
+
+        // GCC 7 warns about a sign conversion if this cast is written inside the comparisons below
+        const auto numChannelsToAllocate = (size_t) numChans;
+
+        if (maxNumBytes / (2 * sizeof (Type*)) <= numChannelsToAllocate)
+            detail::failToAllocate();
+
+        const auto maxNumSampleBytes = maxNumBytes - channelListSize - numExtraBytes;
+
+        if (numChannelsToAllocate != 0 && (maxNumSampleBytes / sizeof (Type)) / numChannelsToAllocate < numSamplesPerChannel)
+            detail::failToAllocate();
+
+        return numChannelsToAllocate * numSamplesPerChannel * sizeof (Type) + channelListSize + numExtraBytes;
+    }
+
     void allocateData()
     {
        #if (! JUCE_GCC || (__GNUC__ * 100 + __GNUC_MINOR__) >= 409)
@@ -1175,14 +1204,14 @@ private:
        #endif
         jassert (size >= 0);
 
-        auto channelListSize = (size_t) (numChannels + 1) * sizeof (Type*);
+        auto channelListSize = ((size_t) numChannels + 1) * sizeof (Type*);
         auto requiredSampleAlignment = std::alignment_of_v<Type>;
         size_t alignmentOverflow = channelListSize % requiredSampleAlignment;
 
         if (alignmentOverflow != 0)
             channelListSize += requiredSampleAlignment - alignmentOverflow;
 
-        allocatedBytes = (size_t) numChannels * (size_t) size * sizeof (Type) + channelListSize + 32;
+        allocatedBytes = getTotalBytes (numChannels, (size_t) size, channelListSize);
         allocatedData.malloc (allocatedBytes);
 
         if (allocatedData.get() == nullptr)

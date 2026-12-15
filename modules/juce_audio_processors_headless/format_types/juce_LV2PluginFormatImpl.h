@@ -1729,6 +1729,12 @@ public:
 
     void addEventToSequence (int64_t timestamp, uint32_t type, uint32_t size, const void* content)
     {
+        // Only whole events are written, so that the sequence never ends with part of an event
+        const auto numBytesAvailable = forge.get()->size - forge.get()->offset;
+
+        if (numBytesAvailable < sizeof (LV2_Atom_Event) || numBytesAvailable - sizeof (LV2_Atom_Event) < size)
+            return;
+
         lv2_atom_forge_frame_time (forge.get(), timestamp);
         lv2_atom_forge_atom (forge.get(), size, type);
         lv2_atom_forge_write (forge.get(), content, size);
@@ -3936,9 +3942,12 @@ private:
             if (event->body.type == instance->urids.mLV2_MIDI__MidiEvent)
                 midi.addEvent (event + 1, static_cast<int> (event->body.size), static_cast<int> (event->time.frames));
 
-            if (lv2_atom_forge_is_object_type (port.getForge().get(), event->body.type))
+            if (lv2_atom_forge_is_object_type (port.getForge().get(), event->body.type)
+                && sizeof (LV2_Atom_Object_Body) <= event->body.size)
+            {
                 if (reinterpret_cast<const LV2_Atom_Object_Body*> (event + 1)->otype == instance->urids.mLV2_STATE__StateChanged)
                     updateHostDisplay (ChangeDetails{}.withNonParameterStateChanged (true));
+            }
 
             patchSetHelper.processPatchSet (event, PatchSetCallback { parameterValues });
         }

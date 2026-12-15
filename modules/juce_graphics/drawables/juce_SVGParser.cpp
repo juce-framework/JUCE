@@ -39,11 +39,6 @@
 namespace juce
 {
 
-std::unique_ptr<Drawable> Drawable::createFromSVGFile (const File& svgFile)
-{
-    return createFromSVGString (svgFile.loadFileAsString());
-}
-
 Path Drawable::parseSVGPath (const String& svgPath)
 {
     const auto svgString = "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=" + svgPath.quoted() + " /></svg>";
@@ -676,18 +671,58 @@ public:
 
 }
 
-std::unique_ptr<DrawableComposite> Drawable::createFromSVGString (const String& svgString)
+static std::unique_ptr<DrawableComposite> createDrawableFromSVG (const String& svgString,
+                                                                 lunasvg::Document::ImageLoader imageLoader)
 {
-    const auto document = lunasvg::Document::loadFromData (svgString.toStdString());
+    const auto svg = svgString.toStdString();
+    const auto document = lunasvg::Document::loadFromData (svg.data(), svg.size(), std::move (imageLoader));
 
     if (document == nullptr)
         return {};
 
     auto canvas = std::make_shared<DrawableCanvas> (document.get());
     canvas->setContentArea ({ 0.0f, 0.0f, document->width(), document->height() });
-    document->renderToCanvas (canvas, lunasvg::Matrix());
+
+    if (! document->renderToCanvas (canvas, lunasvg::Matrix()))
+        return {};
 
     return canvas->release();
+}
+
+std::unique_ptr<Drawable> Drawable::createFromSVGFile (const File& svgFile)
+{
+    const auto directory = svgFile.getParentDirectory().withSymbolicLinksResolved();
+
+    return createDrawableFromSVG (svgFile.loadFileAsString(), [directory] (const std::string& href) -> lunasvg::Bitmap
+    {
+        // Without a directory there's nowhere to load image files from
+        if (directory == File())
+            return {};
+
+        const auto imageFile = directory.getChildFile (String (href)).withSymbolicLinksResolved();
+
+        // The document is only trusted to choose images from the directory that holds it. Symbolic
+        // links are followed before comparing the locations, as a link could lead anywhere.
+        if (! imageFile.isAChildOf (directory))
+            return {};
+
+        // A device or a pipe reports no size, and reading from one may never return
+        if (imageFile.getSize() == 0)
+            return {};
+
+        MemoryBlock data;
+
+        if (! imageFile.loadFileAsData (data) || (size_t) std::numeric_limits<int>::max() < data.getSize())
+            return {};
+
+        return juce_plutovg_surface_load_from_image_data (data.getData(), (int) data.getSize());
+    });
+}
+
+std::unique_ptr<DrawableComposite> Drawable::createFromSVGString (const String& svgString)
+{
+    // There is no directory to resolve references to image files against
+    return createDrawableFromSVG (svgString, nullptr);
 }
 
 //==============================================================================
@@ -696,12 +731,323 @@ std::unique_ptr<DrawableComposite> Drawable::createFromSVGString (const String& 
 
 struct SvgParserTests final : public UnitTest
 {
+    struct ReferenceType
+    {
+        String tag, tagAttributes, referenceAttribute;
+    };
+
     SvgParserTests() : UnitTest ("SvgParser", UnitTestCategories::graphics)
     {
     }
 
+    static const DrawableImage* findImage (const Drawable& drawable)
+    {
+        if (auto* image = dynamic_cast<const DrawableImage*> (&drawable))
+            return image;
+
+        if (auto* composite = dynamic_cast<const DrawableComposite*> (&drawable))
+            for (int i = 0; i < composite->getNumChildren(); ++i)
+                if (auto* image = findImage (composite->getChild (i)))
+                    return image;
+
+        return nullptr;
+    }
+
+    static bool loadsImage (const Drawable* drawable)
+    {
+        if (drawable == nullptr)
+            return false;
+
+        auto* image = findImage (*drawable);
+        return image != nullptr && image->getImage().getPixelAt (0, 0) == Colours::red;
+    }
+
+    static std::vector<Colour> getFillColours (const Drawable& drawable)
+    {
+        if (auto* shape = dynamic_cast<const DrawableShape*> (&drawable))
+            return { shape->getFill().colour };
+
+        std::vector<Colour> result;
+
+        if (auto* composite = dynamic_cast<const DrawableComposite*> (&drawable))
+        {
+            for (int i = 0; i < composite->getNumChildren(); ++i)
+            {
+                const auto colours = getFillColours (composite->getChild (i));
+                result.insert (result.end(), colours.begin(), colours.end());
+            }
+        }
+
+        return result;
+    }
+
+    static String getSvgWithImage (const String& href)
+    {
+        const auto size = " width=" + String (imageSize).quoted() + " height=" + String (imageSize).quoted();
+
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\"" + size + ">"
+               "<image" + size + " href=" + href.quoted() + "/></svg>";
+    }
+
+    static String getSvgWithContent (const String& content)
+    {
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\">" + content + "</svg>";
+    }
+
+    static ReferenceType getMarkerType()
+    {
+        return { "marker", " markerWidth=\"1\" markerHeight=\"1\"", "marker-start" };
+    }
+
+    static std::vector<ReferenceType> getReferenceTypes()
+    {
+        return { { "clipPath", "", "clip-path" },
+                 { "mask", "", "mask" },
+                 { "pattern", " width=\"1\" height=\"1\"", "fill" },
+                 getMarkerType() };
+    }
+
+    static String getChainOfReferences (const ReferenceType& type, int numLevels, int numReferencesPerLevel)
+    {
+        const auto getShape = [] (const String& attributes)
+        {
+            return "<path d=\"M0 0H1V1Z\" stroke=\"black\"" + attributes + "/>";
+        };
+
+        const auto getReferencingShape = [&] (int level)
+        {
+            return getShape (" " + type.referenceAttribute + "=\"url(#level" + String (level) + ")\"");
+        };
+
+        const auto getReferencedElement = [&] (int level, const String& content)
+        {
+            return "<" + type.tag + " id=\"level" + String (level) + "\"" + type.tagAttributes + ">"
+                   + content
+                   + "</" + type.tag + ">";
+        };
+
+        auto result = getReferencedElement (0, getShape ({}));
+
+        for (auto level = 1; level <= numLevels; ++level)
+            result << getReferencedElement (level, String::repeatedString (getReferencingShape (level - 1), numReferencesPerLevel));
+
+        return result + getReferencingShape (numLevels);
+    }
+
+    static bool loadsSvgWithContent (const String& content)
+    {
+        return Drawable::createFromSVGString (getSvgWithContent (content)) != nullptr;
+    }
+
+    static MemoryBlock getPngData()
+    {
+        Image image { Image::ARGB, imageSize, imageSize, true };
+        image.clear (image.getBounds(), Colours::red);
+
+        MemoryOutputStream stream;
+        PNGImageFormat{}.writeImageToStream (image, stream);
+        return stream.getMemoryBlock();
+    }
+
     void runTest() override
     {
+        testCase ("An SVG file only loads image files from the directory that holds it", [this]
+        {
+            const auto outerDirectory = File::createTempFile ({});
+            const auto innerDirectory = outerDirectory.getChildFile ("svg");
+            const ScopeGuard deleteDirectories { [&] { outerDirectory.deleteRecursively(); } };
+
+            const auto innerImage = innerDirectory.getChildFile ("images").getChildFile ("inner.png");
+            const auto outerImage = outerDirectory.getChildFile ("outer.png");
+            const auto siblingImage = outerDirectory.getChildFile ("svg2").getChildFile ("sibling.png");
+            const auto pngData = getPngData();
+
+            for (const auto& file : { innerImage, outerImage, siblingImage })
+            {
+                expect (file.getParentDirectory().createDirectory().wasOk());
+                expect (file.replaceWithData (pngData.getData(), pngData.getSize()));
+            }
+
+            const auto loadsImageFromFile = [&] (const String& href)
+            {
+                const auto svgFile = innerDirectory.getChildFile ("test.svg");
+                expect (svgFile.replaceWithText (getSvgWithImage (href)));
+
+                const auto result = loadsImage (Drawable::createFromSVGFile (svgFile).get());
+                expect (loadsImage (Drawable::createFromImageFile (svgFile).get()) == result);
+                return result;
+            };
+
+            expect (loadsImageFromFile ("images/inner.png"));
+            expect (loadsImageFromFile (innerImage.getFullPathName()));
+
+            expect (! loadsImageFromFile ("../outer.png"));
+            expect (! loadsImageFromFile ("images/../../outer.png"));
+            expect (! loadsImageFromFile ("../svg2/sibling.png"));
+            expect (! loadsImageFromFile (outerImage.getFullPathName()));
+
+           #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
+            expect (File::createSymbolicLink (innerDirectory.getChildFile ("linkToOuter.png"), "../outer.png", false));
+            expect (File::createSymbolicLink (innerDirectory.getChildFile ("linkToInner.png"), "images/inner.png", false));
+            expect (File::createSymbolicLink (innerDirectory.getChildFile ("linkToSibling"), "../svg2", false));
+
+            expect (! loadsImageFromFile ("linkToOuter.png"));
+            expect (loadsImageFromFile ("linkToInner.png"));
+            expect (! loadsImageFromFile ("linkToSibling/sibling.png"));
+           #endif
+        });
+
+        testCase ("An SVG string only loads embedded images", [this]
+        {
+            const TemporaryFile imageFile { ".png" };
+            const auto pngData = getPngData();
+
+            expect (imageFile.getFile().replaceWithData (pngData.getData(), pngData.getSize()));
+
+            const auto loadsImageFromString = [&] (const String& href)
+            {
+                const auto svg = getSvgWithImage (href);
+
+                const auto result = loadsImage (Drawable::createFromSVGString (svg).get());
+                expect (loadsImage (Drawable::createFromImageData (svg.toRawUTF8(), svg.getNumBytesAsUTF8()).get()) == result);
+                return result;
+            };
+
+            expect (loadsImageFromString ("data:image/png;base64," + Base64::toBase64 (pngData.getData(), pngData.getSize())));
+            expect (! loadsImageFromString (imageFile.getFile().getFullPathName()));
+        });
+
+        testCase ("An image file that isn't SVG is loaded as an image", [this]
+        {
+            const TemporaryFile imageFile { ".png" };
+            const TemporaryFile textFile { ".txt" };
+            const auto pngData = getPngData();
+
+            expect (imageFile.getFile().replaceWithData (pngData.getData(), pngData.getSize()));
+            expect (textFile.getFile().replaceWithText ("This is neither an image nor SVG"));
+
+            expect (loadsImage (Drawable::createFromImageFile (imageFile.getFile()).get()));
+            expect (Drawable::createFromImageFile (textFile.getFile()) == nullptr);
+            expect (Drawable::createFromImageFile (File()) == nullptr);
+        });
+
+        testCase ("The first-of-type and last-of-type selectors match the first and last element of a type", [this]
+        {
+            const auto matched = Colours::red;
+            const auto unmatched = Colours::black;
+
+            const auto getFillColoursWithSelector = [&] (const String& selector)
+            {
+                const String circle { "<circle r=\"1\"/>" };
+                const String rect { "<rect width=\"1\" height=\"1\"/>" };
+
+                const auto style = "<style>" + selector + " { fill: #" + matched.toDisplayString (false) + "; }</style>";
+                const auto drawable = Drawable::createFromSVGString (getSvgWithContent (style + circle + rect + rect + circle));
+
+                return drawable != nullptr ? getFillColours (*drawable) : std::vector<Colour>{};
+            };
+
+            expect (getFillColoursWithSelector ("circle:first-of-type") == std::vector { matched, unmatched, unmatched, unmatched });
+            expect (getFillColoursWithSelector ("rect:first-of-type") == std::vector { unmatched, matched, unmatched, unmatched });
+            expect (getFillColoursWithSelector ("rect:last-of-type") == std::vector { unmatched, unmatched, matched, unmatched });
+            expect (getFillColoursWithSelector ("circle:last-of-type") == std::vector { unmatched, unmatched, unmatched, matched });
+        });
+
+        testCase ("A use element draws one copy of its target", [this]
+        {
+            const auto getNumShapes = [] (const String& content)
+            {
+                const auto drawable = Drawable::createFromSVGString (getSvgWithContent (content));
+
+                return drawable != nullptr ? getFillColours (*drawable).size() : size_t{};
+            };
+
+            const String rect { "<rect id=\"rect\" width=\"1\" height=\"1\"/>" };
+            const String group { "<g id=\"group\"><use href=\"#rect\"/><use href=\"#rect\"/></g>" };
+            const String useGroup { "<use href=\"#group\"/>" };
+
+            expect (getNumShapes ("<defs>" + rect + group + "</defs>" + useGroup) == 2);
+            expect (getNumShapes (useGroup + "<defs>" + group + rect + "</defs>") == 2);
+        });
+
+        testCase ("An SVG with elements nested too deeply isn't loaded", [this]
+        {
+            const auto loadsNestedElements = [] (const String& tag, int depth)
+            {
+                return loadsSvgWithContent (String::repeatedString ("<" + tag + ">", depth)
+                                            + "<rect width=\"1\" height=\"1\"/>"
+                                            + String::repeatedString ("</" + tag + ">", depth));
+            };
+
+            const auto loadsChainOfUses = [] (int length)
+            {
+                String content { "<rect id=\"use0\" width=\"1\" height=\"1\"/>" };
+
+                for (auto i = 1; i <= length; ++i)
+                    content << "<use id=\"use" << i << "\" href=\"#use" << (i - 1) << "\"/>";
+
+                return loadsSvgWithContent (content);
+            };
+
+            const auto allowedDepth = 100;
+            const auto excessiveDepth = 1'000;
+
+            for (const auto* tag : { "g", "svg" })
+            {
+                expect (loadsNestedElements (tag, allowedDepth));
+                expect (! loadsNestedElements (tag, excessiveDepth));
+            }
+
+            expect (loadsChainOfUses (allowedDepth));
+            expect (! loadsChainOfUses (excessiveDepth));
+        });
+
+        testCase ("An SVG whose use elements create too many elements isn't loaded", [this]
+        {
+            const auto loadsWithDoublingLevels = [] (int numLevels)
+            {
+                String content { "<g id=\"level0\"><rect width=\"1\" height=\"1\"/></g>" };
+
+                for (auto i = 1; i <= numLevels; ++i)
+                {
+                    const auto use = "<use href=\"#level" + String (i - 1) + "\"/>";
+                    content << "<g id=\"level" << i << "\">" << use << use << "</g>";
+                }
+
+                return loadsSvgWithContent (content);
+            };
+
+            const auto allowedNumLevels = 8;
+            const auto excessiveNumLevels = 64;
+
+            expect (loadsWithDoublingLevels (allowedNumLevels));
+            expect (! loadsWithDoublingLevels (excessiveNumLevels));
+        });
+
+        testCase ("An SVG with a chain of references that is too long isn't loaded", [this]
+        {
+            const auto allowedLength = 10;
+            const auto excessiveLength = 1'000;
+
+            for (const auto& type : getReferenceTypes())
+            {
+                expect (loadsSvgWithContent (getChainOfReferences (type, allowedLength, 1)));
+                expect (! loadsSvgWithContent (getChainOfReferences (type, excessiveLength, 1)));
+            }
+        });
+
+        testCase ("An SVG that follows too many nested references isn't loaded", [this]
+        {
+            // Every type of reference counts towards the same limit, and markers are the quickest to reach it
+            const auto type = getMarkerType();
+            const auto numReferencesPerLevel = 2;
+            const auto allowedNumLevels = 8;
+            const auto excessiveNumLevels = 32;
+
+            expect (loadsSvgWithContent (getChainOfReferences (type, allowedNumLevels, numReferencesPerLevel)));
+            expect (! loadsSvgWithContent (getChainOfReferences (type, excessiveNumLevels, numReferencesPerLevel)));
+        });
+
         testCase ("Path parsing regression test", [this]
         {
             const auto juceLogoSvgPathString =
@@ -867,6 +1213,8 @@ struct SvgParserTests final : public UnitTest
             expect (Drawable::parseSVGPath (juceLogoSvgPathString).toString() == juceLogoPathString);
         });
     }
+
+    static constexpr auto imageSize = 4;
 };
 
 static SvgParserTests svgParserTests;

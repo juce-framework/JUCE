@@ -215,7 +215,7 @@ static bool matchPseudoClassSelector(const PseudoClassSelector& selector, const 
         while(sibling) {
             if(sibling->id() == element->id())
                 return false;
-            sibling = element->previousElement();
+            sibling = sibling->previousElement();
         }
 
         return true;
@@ -226,7 +226,7 @@ static bool matchPseudoClassSelector(const PseudoClassSelector& selector, const 
         while(sibling) {
             if(sibling->id() == element->id())
                 return false;
-            sibling = element->nextElement();
+            sibling = sibling->nextElement();
         }
 
         return true;
@@ -842,6 +842,8 @@ bool Document::parse(const char* data, size_t length)
                     m_rootElement = std::make_unique<SVGRootElement>(this);
                     element = m_rootElement.get();
                 } else {
+                    if(!m_rootElement->limits().canAddChildTo(*currentElement))
+                        return false;
                     auto child = SVGElement::create(this, id);
                     element = child.get();
                     currentElement->addChild(std::move(child));
@@ -902,6 +904,8 @@ bool Document::parse(const char* data, size_t length)
         return false;
     applyStyleSheet(styleSheet);
     m_rootElement->build();
+    if(m_rootElement->limits().hasExceededLimit())
+        return false;
     return true;
 }
 

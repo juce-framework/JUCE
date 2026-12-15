@@ -286,7 +286,7 @@ public:
             auto byteOffsetOfNull = getByteOffsetOfEnd();
 
             preallocateBytes (byteOffsetOfNull + extraBytesNeeded);
-            CharPointerType (addBytesToPointer (text.getAddress(), (int) byteOffsetOfNull))
+            CharPointerType (addBytesToPointer (text.getAddress(), byteOffsetOfNull))
                 .writeWithCharLimit (startOfTextToAppend, (int) numChars);
         }
     }
@@ -314,7 +314,7 @@ public:
                 auto byteOffsetOfNull = getByteOffsetOfEnd();
 
                 preallocateBytes (byteOffsetOfNull + extraBytesNeeded);
-                CharPointerType (addBytesToPointer (text.getAddress(), (int) byteOffsetOfNull))
+                CharPointerType (addBytesToPointer (text.getAddress(), byteOffsetOfNull))
                     .writeWithCharLimit (textToAppend, (int) numChars);
             }
         }
@@ -1393,9 +1393,9 @@ private:
     explicit String (const PreallocationBytes&); // This constructor preallocates a certain amount of memory
     size_t getByteOffsetOfEnd() const noexcept;
 
-    // This private cast operator should prevent strings being accidentally cast
-    // to bools (this is possible because the compiler can add an implicit cast
-    // via a const char*)
+    // This private conversion makes it an error to compare a String with a number, a bool
+    // or a character. Without it such a comparison compiles, by converting both sides to
+    // another type that has comparison operators, and gives a surprising result.
     operator bool() const noexcept  { return false; }
 
     //==============================================================================

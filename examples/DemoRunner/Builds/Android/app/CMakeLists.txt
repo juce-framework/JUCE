@@ -14,7 +14,7 @@ add_subdirectory (${OBOE_DIR} ./oboe)
 add_library("cpufeatures" STATIC "${ANDROID_NDK}/sources/android/cpufeatures/cpu-features.c")
 set_source_files_properties("${ANDROID_NDK}/sources/android/cpufeatures/cpu-features.c" PROPERTIES COMPILE_FLAGS "-Wno-sign-conversion -Wno-gnu-statement-expression")
 
-add_definitions([[-DJUCE_ANDROID=1]] [[-DJUCE_ANDROID_API_VERSION=24]] [[-DJUCE_PUSH_NOTIFICATIONS=1]] [[-DJUCE_PUSH_NOTIFICATIONS_ACTIVITY="com/rmsl/juce/JuceActivity"]] [[-DJUCE_CONTENT_SHARING=1]] [[-DJUCE_ANDROID_GL_ES_VERSION_3_0=1]] [[-DJUCE_DEMO_RUNNER=1]] [[-DJUCE_UNIT_TESTS=1]] [[-DJUCER_ANDROIDSTUDIO_7F0E4A25=1]] [[-DJUCE_APP_VERSION=9.0.6]] [[-DJUCE_APP_VERSION_HEX=0x90006]])
+add_definitions([[-DJUCE_ANDROID=1]] [[-DJUCE_ANDROID_API_VERSION=24]] [[-DJUCE_PUSH_NOTIFICATIONS=1]] [[-DJUCE_PUSH_NOTIFICATIONS_ACTIVITY="com/rmsl/juce/JuceActivity"]] [[-DJUCE_CONTENT_SHARING=1]] [[-DJUCE_ANDROID_GL_ES_VERSION_3_0=1]] [[-DJUCE_DEMO_RUNNER=1]] [[-DJUCE_UNIT_TESTS=1]] [[-DJUCER_ANDROIDSTUDIO_7F0E4A25=1]] [[-DJUCE_APP_VERSION=9.0.7]] [[-DJUCE_APP_VERSION_HEX=0x90007]])
 
 include_directories( AFTER
     "../../../../../modules/juce_audio_processors_headless/format_types/LV2_SDK/lilv/src"
@@ -34,9 +34,9 @@ include_directories( AFTER
 enable_language(ASM)
 
 if(JUCE_BUILD_CONFIGURATION MATCHES "DEBUG")
-    add_definitions([[-DJUCE_PROJUCER_VERSION=0x90006]] [[-DJUCE_MODULE_AVAILABLE_juce_analytics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_animation=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_devices=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_formats=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_utils=1]] [[-DJUCE_MODULE_AVAILABLE_juce_box2d=1]] [[-DJUCE_MODULE_AVAILABLE_juce_core=1]] [[-DJUCE_MODULE_AVAILABLE_juce_cryptography=1]] [[-DJUCE_MODULE_AVAILABLE_juce_data_structures=1]] [[-DJUCE_MODULE_AVAILABLE_juce_dsp=1]] [[-DJUCE_MODULE_AVAILABLE_juce_events=1]] [[-DJUCE_MODULE_AVAILABLE_juce_graphics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_extra=1]] [[-DJUCE_MODULE_AVAILABLE_juce_javascript=1]] [[-DJUCE_MODULE_AVAILABLE_juce_midi_ci=1]] [[-DJUCE_MODULE_AVAILABLE_juce_opengl=1]] [[-DJUCE_MODULE_AVAILABLE_juce_osc=1]] [[-DJUCE_MODULE_AVAILABLE_juce_product_unlocking=1]] [[-DJUCE_MODULE_AVAILABLE_juce_video=1]] [[-DJUCE_WEBVIEW_INTEROP_LIBRARY_VERSION="1.0.0"]] [[-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1]] [[-DJUCE_ASIO=1]] [[-DJUCE_USE_MP3AUDIOFORMAT=1]] [[-DJUCE_PLUGINHOST_VST3=1]] [[-DJUCE_PLUGINHOST_AU=1]] [[-DJUCE_PLUGINHOST_LV2=1]] [[-DJUCE_ALLOW_STATIC_NULL_VARIABLES=0]] [[-DJUCE_STRICT_REFCOUNTEDPOINTER=1]] [[-DJUCE_USE_CAMERA=1]] [[-DJUCE_STANDALONE_APPLICATION=1]] [[-DJUCE_DEMO_RUNNER=1]] [[-DJUCE_UNIT_TESTS=1]] [[-DJUCE_PUSH_NOTIFICATIONS=1]] [[-DJUCER_ANDROIDSTUDIO_7F0E4A25=1]] [[-DJUCE_APP_VERSION=9.0.6]] [[-DJUCE_APP_VERSION_HEX=0x90006]] [[-DDEBUG=1]] [[-D_DEBUG=1]])
+    add_definitions([[-DJUCE_PROJUCER_VERSION=0x90007]] [[-DJUCE_MODULE_AVAILABLE_juce_analytics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_animation=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_devices=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_formats=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_utils=1]] [[-DJUCE_MODULE_AVAILABLE_juce_box2d=1]] [[-DJUCE_MODULE_AVAILABLE_juce_core=1]] [[-DJUCE_MODULE_AVAILABLE_juce_cryptography=1]] [[-DJUCE_MODULE_AVAILABLE_juce_data_structures=1]] [[-DJUCE_MODULE_AVAILABLE_juce_dsp=1]] [[-DJUCE_MODULE_AVAILABLE_juce_events=1]] [[-DJUCE_MODULE_AVAILABLE_juce_graphics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_extra=1]] [[-DJUCE_MODULE_AVAILABLE_juce_javascript=1]] [[-DJUCE_MODULE_AVAILABLE_juce_midi_ci=1]] [[-DJUCE_MODULE_AVAILABLE_juce_opengl=1]] [[-DJUCE_MODULE_AVAILABLE_juce_osc=1]] [[-DJUCE_MODULE_AVAILABLE_juce_product_unlocking=1]] [[-DJUCE_MODULE_AVAILABLE_juce_video=1]] [[-DJUCE_WEBVIEW_INTEROP_LIBRARY_VERSION="1.0.0"]] [[-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1]] [[-DJUCE_ASIO=1]] [[-DJUCE_USE_MP3AUDIOFORMAT=1]] [[-DJUCE_PLUGINHOST_VST3=1]] [[-DJUCE_PLUGINHOST_AU=1]] [[-DJUCE_PLUGINHOST_LV2=1]] [[-DJUCE_ALLOW_STATIC_NULL_VARIABLES=0]] [[-DJUCE_STRICT_REFCOUNTEDPOINTER=1]] [[-DJUCE_USE_CAMERA=1]] [[-DJUCE_STANDALONE_APPLICATION=1]] [[-DJUCE_DEMO_RUNNER=1]] [[-DJUCE_UNIT_TESTS=1]] [[-DJUCE_PUSH_NOTIFICATIONS=1]] [[-DJUCER_ANDROIDSTUDIO_7F0E4A25=1]] [[-DJUCE_APP_VERSION=9.0.7]] [[-DJUCE_APP_VERSION_HEX=0x90007]] [[-DDEBUG=1]] [[-D_DEBUG=1]])
 elseif(JUCE_BUILD_CONFIGURATION MATCHES "RELEASE")
-    add_definitions([[-DJUCE_PROJUCER_VERSION=0x90006]] [[-DJUCE_MODULE_AVAILABLE_juce_analytics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_animation=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_devices=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_formats=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_utils=1]] [[-DJUCE_MODULE_AVAILABLE_juce_box2d=1]] [[-DJUCE_MODULE_AVAILABLE_juce_core=1]] [[-DJUCE_MODULE_AVAILABLE_juce_cryptography=1]] [[-DJUCE_MODULE_AVAILABLE_juce_data_structures=1]] [[-DJUCE_MODULE_AVAILABLE_juce_dsp=1]] [[-DJUCE_MODULE_AVAILABLE_juce_events=1]] [[-DJUCE_MODULE_AVAILABLE_juce_graphics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_extra=1]] [[-DJUCE_MODULE_AVAILABLE_juce_javascript=1]] [[-DJUCE_MODULE_AVAILABLE_juce_midi_ci=1]] [[-DJUCE_MODULE_AVAILABLE_juce_opengl=1]] [[-DJUCE_MODULE_AVAILABLE_juce_osc=1]] [[-DJUCE_MODULE_AVAILABLE_juce_product_unlocking=1]] [[-DJUCE_MODULE_AVAILABLE_juce_video=1]] [[-DJUCE_WEBVIEW_INTEROP_LIBRARY_VERSION="1.0.0"]] [[-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1]] [[-DJUCE_ASIO=1]] [[-DJUCE_USE_MP3AUDIOFORMAT=1]] [[-DJUCE_PLUGINHOST_VST3=1]] [[-DJUCE_PLUGINHOST_AU=1]] [[-DJUCE_PLUGINHOST_LV2=1]] [[-DJUCE_ALLOW_STATIC_NULL_VARIABLES=0]] [[-DJUCE_STRICT_REFCOUNTEDPOINTER=1]] [[-DJUCE_USE_CAMERA=1]] [[-DJUCE_STANDALONE_APPLICATION=1]] [[-DJUCE_DEMO_RUNNER=1]] [[-DJUCE_UNIT_TESTS=1]] [[-DJUCE_PUSH_NOTIFICATIONS=1]] [[-DJUCER_ANDROIDSTUDIO_7F0E4A25=1]] [[-DJUCE_APP_VERSION=9.0.6]] [[-DJUCE_APP_VERSION_HEX=0x90006]] [[-DNDEBUG=1]])
+    add_definitions([[-DJUCE_PROJUCER_VERSION=0x90007]] [[-DJUCE_MODULE_AVAILABLE_juce_analytics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_animation=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_devices=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_formats=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1]] [[-DJUCE_MODULE_AVAILABLE_juce_audio_utils=1]] [[-DJUCE_MODULE_AVAILABLE_juce_box2d=1]] [[-DJUCE_MODULE_AVAILABLE_juce_core=1]] [[-DJUCE_MODULE_AVAILABLE_juce_cryptography=1]] [[-DJUCE_MODULE_AVAILABLE_juce_data_structures=1]] [[-DJUCE_MODULE_AVAILABLE_juce_dsp=1]] [[-DJUCE_MODULE_AVAILABLE_juce_events=1]] [[-DJUCE_MODULE_AVAILABLE_juce_graphics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_basics=1]] [[-DJUCE_MODULE_AVAILABLE_juce_gui_extra=1]] [[-DJUCE_MODULE_AVAILABLE_juce_javascript=1]] [[-DJUCE_MODULE_AVAILABLE_juce_midi_ci=1]] [[-DJUCE_MODULE_AVAILABLE_juce_opengl=1]] [[-DJUCE_MODULE_AVAILABLE_juce_osc=1]] [[-DJUCE_MODULE_AVAILABLE_juce_product_unlocking=1]] [[-DJUCE_MODULE_AVAILABLE_juce_video=1]] [[-DJUCE_WEBVIEW_INTEROP_LIBRARY_VERSION="1.0.0"]] [[-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1]] [[-DJUCE_ASIO=1]] [[-DJUCE_USE_MP3AUDIOFORMAT=1]] [[-DJUCE_PLUGINHOST_VST3=1]] [[-DJUCE_PLUGINHOST_AU=1]] [[-DJUCE_PLUGINHOST_LV2=1]] [[-DJUCE_ALLOW_STATIC_NULL_VARIABLES=0]] [[-DJUCE_STRICT_REFCOUNTEDPOINTER=1]] [[-DJUCE_USE_CAMERA=1]] [[-DJUCE_STANDALONE_APPLICATION=1]] [[-DJUCE_DEMO_RUNNER=1]] [[-DJUCE_UNIT_TESTS=1]] [[-DJUCE_PUSH_NOTIFICATIONS=1]] [[-DJUCER_ANDROIDSTUDIO_7F0E4A25=1]] [[-DJUCE_APP_VERSION=9.0.7]] [[-DJUCE_APP_VERSION_HEX=0x90007]] [[-DNDEBUG=1]])
 else()
     message( FATAL_ERROR "No matching build-configuration found." )
 endif()
@@ -481,7 +481,6 @@ add_library( ${BINARY_NAME}
     "../../../../../modules/juce_audio_formats/codecs/ogg/src/crctable.h"
     "../../../../../modules/juce_audio_formats/codecs/ogg/src/framing.c"
     "../../../../../modules/juce_audio_formats/codecs/ogg/JUCE_UPSTREAM.txt"
-    "../../../../../modules/juce_audio_formats/codecs/oggvorbis/JUCE_UPSTREAM.txt"
     "../../../../../modules/juce_audio_formats/codecs/opus/libopusenc/include/opusenc.h"
     "../../../../../modules/juce_audio_formats/codecs/opus/libopusenc/src/arch.h"
     "../../../../../modules/juce_audio_formats/codecs/opus/libopusenc/src/ogg_packer.c"
@@ -776,7 +775,6 @@ add_library( ${BINARY_NAME}
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/masking.h"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/mdct.c"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/mdct.h"
-    "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/misc.c"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/misc.h"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/os.h"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/psy.c"
@@ -841,6 +839,7 @@ add_library( ${BINARY_NAME}
     "../../../../../modules/juce_audio_formats/juce_audio_formats_ogg.c"
     "../../../../../modules/juce_audio_formats/juce_audio_formats_opus.c"
     "../../../../../modules/juce_audio_formats/juce_audio_formats_opusfile.c"
+    "../../../../../modules/juce_audio_formats/juce_audio_formats_vorbis.c"
     "../../../../../modules/juce_audio_formats/juce_audio_formats.h"
     "../../../../../modules/juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.cpp"
     "../../../../../modules/juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.h"
@@ -1430,6 +1429,7 @@ add_library( ${BINARY_NAME}
     "../../../../../modules/juce_core/memory/juce_ContainerDeletePolicy.h"
     "../../../../../modules/juce_core/memory/juce_CopyableHeapBlock.h"
     "../../../../../modules/juce_core/memory/juce_HeapBlock.h"
+    "../../../../../modules/juce_core/memory/juce_HeapBlock_test.cpp"
     "../../../../../modules/juce_core/memory/juce_HeavyweightLeakedObjectDetector.h"
     "../../../../../modules/juce_core/memory/juce_LeakedObjectDetector.h"
     "../../../../../modules/juce_core/memory/juce_Memory.h"
@@ -1837,6 +1837,8 @@ add_library( ${BINARY_NAME}
     "../../../../../modules/juce_graphics/detail/juce_JustifiedText.cpp"
     "../../../../../modules/juce_graphics/detail/juce_JustifiedText.h"
     "../../../../../modules/juce_graphics/detail/juce_LunaSvgFontReplacement.cpp"
+    "../../../../../modules/juce_graphics/detail/juce_LunaSvgLimits.cpp"
+    "../../../../../modules/juce_graphics/detail/juce_LunaSvgLimits.h"
     "../../../../../modules/juce_graphics/detail/juce_Ranges.cpp"
     "../../../../../modules/juce_graphics/detail/juce_Ranges.h"
     "../../../../../modules/juce_graphics/detail/juce_ShapedText.cpp"
@@ -3351,6 +3353,7 @@ add_library( ${BINARY_NAME}
     "../../../JuceLibraryCode/include_juce_audio_formats_ogg.c"
     "../../../JuceLibraryCode/include_juce_audio_formats_opus.c"
     "../../../JuceLibraryCode/include_juce_audio_formats_opusfile.c"
+    "../../../JuceLibraryCode/include_juce_audio_formats_vorbis.c"
     "../../../JuceLibraryCode/include_juce_audio_processors.cpp"
     "../../../JuceLibraryCode/include_juce_audio_processors_headless.cpp"
     "../../../JuceLibraryCode/include_juce_audio_processors_headless_ara.cpp"
@@ -3828,7 +3831,6 @@ set_source_files_properties(
     "../../../../../modules/juce_audio_formats/codecs/ogg/src/crctable.h"
     "../../../../../modules/juce_audio_formats/codecs/ogg/src/framing.c"
     "../../../../../modules/juce_audio_formats/codecs/ogg/JUCE_UPSTREAM.txt"
-    "../../../../../modules/juce_audio_formats/codecs/oggvorbis/JUCE_UPSTREAM.txt"
     "../../../../../modules/juce_audio_formats/codecs/opus/libopusenc/include/opusenc.h"
     "../../../../../modules/juce_audio_formats/codecs/opus/libopusenc/src/arch.h"
     "../../../../../modules/juce_audio_formats/codecs/opus/libopusenc/src/ogg_packer.c"
@@ -4123,7 +4125,6 @@ set_source_files_properties(
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/masking.h"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/mdct.c"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/mdct.h"
-    "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/misc.c"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/misc.h"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/os.h"
     "../../../../../modules/juce_audio_formats/codecs/vorbis/lib/psy.c"
@@ -4188,6 +4189,7 @@ set_source_files_properties(
     "../../../../../modules/juce_audio_formats/juce_audio_formats_ogg.c"
     "../../../../../modules/juce_audio_formats/juce_audio_formats_opus.c"
     "../../../../../modules/juce_audio_formats/juce_audio_formats_opusfile.c"
+    "../../../../../modules/juce_audio_formats/juce_audio_formats_vorbis.c"
     "../../../../../modules/juce_audio_formats/juce_audio_formats.h"
     "../../../../../modules/juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.cpp"
     "../../../../../modules/juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.h"
@@ -4777,6 +4779,7 @@ set_source_files_properties(
     "../../../../../modules/juce_core/memory/juce_ContainerDeletePolicy.h"
     "../../../../../modules/juce_core/memory/juce_CopyableHeapBlock.h"
     "../../../../../modules/juce_core/memory/juce_HeapBlock.h"
+    "../../../../../modules/juce_core/memory/juce_HeapBlock_test.cpp"
     "../../../../../modules/juce_core/memory/juce_HeavyweightLeakedObjectDetector.h"
     "../../../../../modules/juce_core/memory/juce_LeakedObjectDetector.h"
     "../../../../../modules/juce_core/memory/juce_Memory.h"
@@ -5184,6 +5187,8 @@ set_source_files_properties(
     "../../../../../modules/juce_graphics/detail/juce_JustifiedText.cpp"
     "../../../../../modules/juce_graphics/detail/juce_JustifiedText.h"
     "../../../../../modules/juce_graphics/detail/juce_LunaSvgFontReplacement.cpp"
+    "../../../../../modules/juce_graphics/detail/juce_LunaSvgLimits.cpp"
+    "../../../../../modules/juce_graphics/detail/juce_LunaSvgLimits.h"
     "../../../../../modules/juce_graphics/detail/juce_Ranges.cpp"
     "../../../../../modules/juce_graphics/detail/juce_Ranges.h"
     "../../../../../modules/juce_graphics/detail/juce_ShapedText.cpp"
