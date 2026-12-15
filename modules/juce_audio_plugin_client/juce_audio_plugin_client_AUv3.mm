@@ -170,7 +170,7 @@ public:
     //==============================================================================
     void init()
     {
-        inParameterChangedCallback = false;
+        parameterChangedFromHost = nullptr;
 
         AudioProcessor& processor = getAudioProcessor();
         const AUAudioFrameCount maxFrames = [au maximumFramesToRender];
@@ -652,14 +652,11 @@ public:
 
     void sendParameterEvent (int idx, const float* newValue, AUParameterAutomationEventType type)
     {
-        if (inParameterChangedCallback.get())
-        {
-            inParameterChangedCallback = false;
-            return;
-        }
-
         if (auto* juceParam = juceParameters.getParamForIndex (idx))
         {
+            if (parameterChangedFromHost.get() == juceParam)
+                return;
+
             if (auto* param = [paramTree.get() parameterWithAddress: getAUParameterAddressForIndex (idx)])
             {
                 const auto value = (newValue != nullptr ? *newValue : juceParam->getValue()) * getMaximumParameterValue (*juceParam);
@@ -1443,7 +1440,7 @@ private:
         {
             juceParam->setValue (value);
 
-            inParameterChangedCallback = true;
+            const ScopedValueSetter<AudioProcessorParameter*> scope { parameterChangedFromHost.get(), juceParam };
             juceParam->sendValueChangedMessageToListeners (value);
         }
     }
@@ -1868,7 +1865,7 @@ private:
 
     String contextName;
 
-    ThreadLocalValue<bool> inParameterChangedCallback;
+    ThreadLocalValue<AudioProcessorParameter*> parameterChangedFromHost;
    #if JUCE_FORCE_USE_LEGACY_PARAM_IDS
     static constexpr bool forceLegacyParamIDs = true;
    #else
