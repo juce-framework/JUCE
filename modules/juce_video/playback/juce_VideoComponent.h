@@ -234,7 +234,8 @@ public:
     std::function<void (const String& /*error*/)> onErrorOccurred;
 
     /** Set this callback to be notified whenever a video has reached its end and stopped, after the
-        EndAction was applied. It isn't called while the EndAction is EndAction::loop.
+        EndAction was applied. This happens when playback reaches the end, and when `setPlayPosition()`
+        moves a stopped video to the end. It isn't called while the EndAction is EndAction::loop.
     */
     std::function<void()> onEndReached;
 

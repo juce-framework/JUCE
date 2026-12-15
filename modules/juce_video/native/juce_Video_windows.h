@@ -167,8 +167,19 @@ struct VideoComponent::Pimpl : public Component
             timeline.position = seconds;
         }
 
-        if (transport == Transport::ended)
+        // A seek to the end ends a stopped video, so the next `play()` starts from 0.
+        const auto duration = getDuration();
+
+        if (transport != Transport::playing && endAction != EndAction::loop && duration > 0.0 && seconds >= duration)
+        {
+            applyEnd();
+        }
+        else if (transport == Transport::ended)
+        {
+            // Leave the ended state, so a later seek to the end calls `onEndReached` again.
             transport = Transport::stopped;
+            publish();
+        }
     }
 
     // While our seek is in progress we return its target, because the clock doesn't move for a seek queued behind
@@ -842,19 +853,27 @@ private:
         player->seek (seconds);
     }
 
-    // The end of the file stops the video until the next play(). A looping engine never ends.
+    // The end of the file stops the video until the next `play()`. A looping engine never ends.
     void applyEnd()
     {
         transport = Transport::ended;
-        player->pause();
 
-        // The video stays ended, so that onEndReached is called. We seek the engine directly, because seekEngine()
-        // applies the end, and the next play() seeks to 0 anyway.
-        if (endAction == EndAction::rewindToStart)
+        if (phase == Phase::open)
         {
-            pendingSeek = 0.0;
-            player->seek (0.0);
-            presenter.awaitLanding();
+            player->pause();
+
+            // Seek the engine directly to keep the video ended, so `onEndReached` is called.
+            if (endAction == EndAction::rewindToStart)
+            {
+                pendingSeek = 0.0;
+                player->seek (0.0);
+                presenter.awaitLanding();
+            }
+        }
+        // A reopening video's new engine hasn't loaded yet, so its rewind moves the position that the reopen restores.
+        else if (endAction == EndAction::rewindToStart)
+        {
+            timeline.position = 0.0;
         }
 
         publish();

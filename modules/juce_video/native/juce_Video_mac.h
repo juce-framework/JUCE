@@ -108,6 +108,8 @@ struct VideoComponent::Pimpl   : public Base
         }
 
         currentURL = url;
+        stoppedAtEnd = false;
+        ended = false;
 
         jassert (callback != nullptr);
 
@@ -123,6 +125,7 @@ struct VideoComponent::Pimpl   : public Base
         currentFile = File();
         currentURL = {};
         stoppedAtEnd = false;
+        ended = false;
 
        #if JUCE_MAC
         frame = {};
@@ -140,6 +143,7 @@ struct VideoComponent::Pimpl   : public Base
         if (stoppedAtEnd)
             setPosition (0.0);
 
+        ended = false;
         [playerController.getPlayer() play];
         setSpeed (playSpeedMult);
     }
@@ -156,25 +160,77 @@ struct VideoComponent::Pimpl   : public Base
 
     void setPosition (double newPosition)
     {
+        const auto wasEnded = std::exchange (ended, false);
         stoppedAtEnd = false;
 
         if (auto* p = playerController.getPlayer())
         {
+            const auto seekId = ++lastSeekId;
             CMTime t = { (CMTimeValue) (100000.0 * newPosition),
                          (CMTimeScale) 100000, kCMTimeFlags_Valid, {} };
 
-            [p seekToTime: t
-          toleranceBefore: kCMTimeZero
-           toleranceAfter: kCMTimeZero];
+            if ([[p currentItem] status] == AVPlayerItemStatusReadyToPlay)
+            {
+                seekTarget = newPosition;
+
+                const SafePointer<Pimpl> safeThis (this);
+
+                [p seekToTime: t
+              toleranceBefore: kCMTimeZero
+               toleranceAfter: kCMTimeZero
+            completionHandler: ^(BOOL)
+                               {
+                                   MessageManager::callAsync ([safeThis, seekId]
+                                                              {
+                                                                  if (safeThis != nullptr && safeThis->lastSeekId == seekId)
+                                                                      safeThis->seekTarget.reset();
+                                                              });
+                               }];
+            }
+            else
+            {
+                seekTarget.reset();
+
+                [p seekToTime: t
+              toleranceBefore: kCMTimeZero
+               toleranceAfter: kCMTimeZero];
+            }
+        }
+
+        // A seek to the end ends a stopped video, so the next `play()` starts from 0.
+        const auto duration = getDuration();
+
+        if (! isPlaying() && endAction != VideoComponent::EndAction::loop && duration > 0.0 && newPosition >= duration)
+        {
+            applyEnd();
+
+            // A video that already ended doesn't report the end again.
+            if (wasEnded)
+                return;
+
+            // Post `onEndReached`, as playback does, so it doesn't run inside `setPlayPosition()`.
+            // Call a copy of `onEndReached`, because it may delete the `VideoComponent`.
+            MessageManager::callAsync ([safeThis = SafePointer<Pimpl> (this)]
+                                       {
+                                           if (safeThis == nullptr)
+                                               return;
+
+                                           const auto callback = safeThis->owner.onEndReached;
+                                           NullCheckedInvocation::invoke (callback);
+                                       });
         }
     }
 
     double getPosition() const
     {
-        if (auto* p = playerController.getPlayer())
-            return toSeconds ([p currentTime]);
+        auto* p = playerController.getPlayer();
 
-        return 0.0;
+        if (p == nil)
+            return 0.0;
+
+        const auto position = seekTarget.value_or (toSeconds ([p currentTime]));
+        const auto duration = getDuration();
+        return duration > 0.0 ? jmin (position, duration) : position;
     }
 
     void setSpeed (double newSpeed)
@@ -716,6 +772,7 @@ private:
         {
             detachPlayerStatusObserver();
             detachPlaybackObserver();
+            owner.seekTarget.reset();
 
             wrappedPlayer->setPlayer (player);
             applyActionAtItemEnd();
@@ -858,6 +915,7 @@ private:
         {
             detachPlayerStatusObserver();
             detachPlaybackObserver();
+            owner.seekTarget.reset();
 
             if (useNativeControls)
                 [playerViewController.get() setPlayer: playerToUse];
@@ -962,6 +1020,13 @@ private:
             return;
         }
 
+        applyEnd();
+        NullCheckedInvocation::invoke (owner.onEndReached);
+    }
+
+    // The end of the file stops the video until the next `play()`.
+    void applyEnd()
+    {
         stop();
 
         if (endAction == VideoComponent::EndAction::rewindToStart)
@@ -969,7 +1034,7 @@ private:
         else
             stoppedAtEnd = true;
 
-        NullCheckedInvocation::invoke (owner.onEndReached);
+        ended = true;
     }
 
    #if JUCE_MAC
@@ -1024,6 +1089,9 @@ private:
     String audioOutputDeviceID;
     VideoComponent::EndAction endAction = VideoComponent::EndAction::holdLastFrame;
     bool stoppedAtEnd = false;   // play() starts from 0 while this is set
+    bool ended = false;          // reached the end, until the next `play()`, load, close or seek away from the end
+    std::optional<double> seekTarget;   // target of the seek in progress
+    uint64 lastSeekId = 0;
 
    #if JUCE_MAC
     Image frame;
