@@ -267,8 +267,13 @@ struct JSONParser
         // The magnitude of the lowest int64 is one greater than that of the highest
         const auto maxMagnitude = (uint64) std::numeric_limits<int64>::max() + (isNegative ? 1 : 0);
 
-        auto magnitude = (uint64) (readChar() - '0');
-        jassert (magnitude < 10);
+        const auto firstDigit = (int) peekChar() - '0';
+
+        if (! isPositiveAndBelow (firstDigit, 10))
+            throwError ("Expected a digit", currentLocation);
+
+        ++currentLocation;
+        auto magnitude = (uint64) firstDigit;
 
         auto fitsInInt64 = true;
 
@@ -1016,6 +1021,19 @@ public:
                 expect (JSON::parse ("[" + String (text) + "]", parsed).failed());
                 expect (JSON::fromString (text).isVoid());
             }
+        });
+
+        testCase ("A minus sign that isn't followed by a digit is rejected", [&]
+        {
+            for (const auto* text : { "[-", "[- ", "[-]", "[-]]", "[-x]", "[-,1]", "[--5]", "[-.5]", "[-e5]", "{\"a\":-}" })
+            {
+                var parsed;
+                const auto result = JSON::parse (text, parsed);
+                expect (result.getErrorMessage().contains ("Expected a digit"), text);
+            }
+
+            for (const auto* text : { "-", "-x", "--5", "-.5" })
+                expect (JSON::fromString (text).isVoid(), text);
         });
     }
 };
