@@ -327,7 +327,7 @@ private:
     //==============================================================================
     void handleKeyPressEvent        (LinuxComponentPeer*, XKeyEvent&) const;
     void handleKeyReleaseEvent      (LinuxComponentPeer*, const XKeyEvent&) const;
-    void handleWheelEvent           (LinuxComponentPeer*, int64, Point<float>, float) const;
+    void handleWheelEvent           (LinuxComponentPeer*, int64, Point<float>, float deltaX, float deltaY) const;
     void handleButtonPressEvent     (LinuxComponentPeer*, int64, Point<float>, int) const;
     void handleButtonPressEvent     (LinuxComponentPeer*, int, int, ::Time, Point<double>) const;
     void handleButtonPressEvent     (LinuxComponentPeer*, const XButtonPressedEvent&) const;

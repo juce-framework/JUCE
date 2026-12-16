@@ -448,7 +448,9 @@ namespace Keys
         WheelUp = 4,
         WheelDown = 5,
         BackButton = 6,
-        ForwardButton = 7
+        ForwardButton = 7,
+        WheelLeft = 8,
+        WheelRight = 9
     };
 
     static int AltMask = 0;
@@ -3422,8 +3424,8 @@ void XWindowSystem::initialisePointerMap()
                                             Keys::RightButton,
                                             Keys::WheelUp,
                                             Keys::WheelDown,
-                                            Keys::NoButton,
-                                            Keys::NoButton,
+                                            Keys::WheelLeft,
+                                            Keys::WheelRight,
                                             Keys::BackButton,
                                             Keys::ForwardButton };
     static_assert (std::size (moreButtons) >= std::size (decltype (pointerMap){}));
@@ -3948,11 +3950,11 @@ void XWindowSystem::handleKeyReleaseEvent (LinuxComponentPeer* peer, const XKeyE
     }
 }
 
-void XWindowSystem::handleWheelEvent (LinuxComponentPeer* peer, int64 eventTime, Point<float> logicalMousePos, float amount) const
+void XWindowSystem::handleWheelEvent (LinuxComponentPeer* peer, int64 eventTime, Point<float> logicalMousePos, float deltaX, float deltaY) const
 {
     MouseWheelDetails wheel;
-    wheel.deltaX = 0.0f;
-    wheel.deltaY = amount;
+    wheel.deltaX = deltaX;
+    wheel.deltaY = deltaY;
     wheel.isReversed = false;
     wheel.isSmooth = false;
     wheel.isInertial = false;
@@ -3979,11 +3981,14 @@ void XWindowSystem::handleButtonPressEvent (LinuxComponentPeer* peer, int state,
     {
         const auto eventTime = getEventTime (time);
         const auto eventPos = getLogicalMousePos (pt, *peer);
+        constexpr auto wheelStep = 50.0f / 256.0f;
 
         switch (pointerMap[mapIndex])
         {
-            case Keys::WheelUp:         handleWheelEvent (peer, eventTime, eventPos,  50.0f / 256.0f); break;
-            case Keys::WheelDown:       handleWheelEvent (peer, eventTime, eventPos, -50.0f / 256.0f); break;
+            case Keys::WheelUp:         handleWheelEvent (peer, eventTime, eventPos, 0.0f,  wheelStep); break;
+            case Keys::WheelDown:       handleWheelEvent (peer, eventTime, eventPos, 0.0f, -wheelStep); break;
+            case Keys::WheelLeft:       handleWheelEvent (peer, eventTime, eventPos,  wheelStep, 0.0f); break;
+            case Keys::WheelRight:      handleWheelEvent (peer, eventTime, eventPos, -wheelStep, 0.0f); break;
             case Keys::LeftButton:      handleButtonPressEvent (peer, eventTime, eventPos, ModifierKeys::leftButtonModifier); break;
             case Keys::RightButton:     handleButtonPressEvent (peer, eventTime, eventPos, ModifierKeys::rightButtonModifier); break;
             case Keys::MiddleButton:    handleButtonPressEvent (peer, eventTime, eventPos, ModifierKeys::middleButtonModifier); break;
