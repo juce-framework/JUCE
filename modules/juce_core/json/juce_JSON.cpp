@@ -987,16 +987,9 @@ public:
 
         testCase ("Integers that don't fit in a double are parsed as infinity", [&]
         {
-            // Two vars that hold the same infinity don't compare equal, so compare the doubles
-            const auto expectParsesAsDouble = [&] (const String& text, double expected)
-            {
-                for (const auto& parsed : { JSON::parse ("[" + text + "]")[0], JSON::fromString (text) })
-                    expect (parsed.isDouble() && exactlyEqual ((double) parsed, expected));
-            };
-
             const auto digits = String::repeatedString ("9", 400);
-            expectParsesAsDouble (digits, std::numeric_limits<double>::infinity());
-            expectParsesAsDouble ("-" + digits, -std::numeric_limits<double>::infinity());
+            expectParses (digits, std::numeric_limits<double>::infinity());
+            expectParses ("-" + digits, -std::numeric_limits<double>::infinity());
         });
 
         testCase ("Numbers with a fraction or exponent may have an integer part that doesn't fit in an int64", [&]
