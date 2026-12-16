@@ -2830,33 +2830,52 @@ ModifierKeys XWindowSystem::getNativeRealtimeModifiers() const
     return ModifierKeys::getCurrentModifiers();
 }
 
-static bool hasWorkAreaData (const XWindowSystemUtilities::GetXProperty& prop)
+static std::vector<long> getCardinals (::Display* display, ::Window window, Atom atom)
 {
-    return prop.success
-        && prop.actualType == XA_CARDINAL
-        && prop.actualFormat == 32
-        && prop.numItems == 4
-        && prop.data != nullptr;
+    const XWindowSystemUtilities::GetXProperty prop (display, window, atom, 0, 1024, false, XA_CARDINAL);
+
+    if (! prop.success || prop.actualType != XA_CARDINAL || prop.actualFormat != 32)
+        return {};
+
+    const auto* data = unalignedPointerCast<const long*> (prop.data);
+    return { data, data + prop.numItems };
 }
 
-static Rectangle<int> getWorkArea (const XWindowSystemUtilities::GetXProperty& prop)
+static std::vector<Rectangle<int>> getWorkAreas (::Display* display, ::Window root, Atom atom)
 {
-    if (hasWorkAreaData (prop))
-    {
-        auto* positionData = prop.data;
-        std::array<long, 4> position;
+    const auto values = getCardinals (display, root, atom);
+    std::vector<Rectangle<int>> result;
 
-        for (auto& p : position)
-        {
-            memcpy (&p, positionData, sizeof (long));
-            positionData += sizeof (long);
-        }
+    for (size_t i = 0; i + 4 <= values.size(); i += 4)
+        result.emplace_back ((int) values[i], (int) values[i + 1], (int) values[i + 2], (int) values[i + 3]);
 
-        return { (int) position[0], (int) position[1],
-                 (int) position[2], (int) position[3] };
-    }
+    return result;
+}
 
-    return {};
+static std::vector<Rectangle<int>> getWorkAreasForCurrentDesktop (::Display* display, int numDisplays)
+{
+    using Atoms = XWindowSystemUtilities::Atoms;
+
+    const auto root = X11Symbols::getInstance()->xRootWindow (display, X11Symbols::getInstance()->xDefaultScreen (display));
+    const auto desktopValues = getCardinals (display, root, Atoms::getIfExists (display, "_NET_CURRENT_DESKTOP"));
+    const auto desktop = desktopValues.empty() ? 0 : (size_t) desktopValues.front();
+
+    // GNOME reports an area for each display
+    const auto gtkWorkAreas = "_GTK_WORKAREAS_D" + String (desktop);
+
+    if (auto areas = getWorkAreas (display, root, Atoms::getIfExists (display, gtkWorkAreas.toRawUTF8())); ! areas.empty())
+        return areas;
+
+    // _NET_WORKAREA has one area for each desktop, which can't be divided between several displays
+    if (numDisplays != 1)
+        return {};
+
+    const auto areas = getWorkAreas (display, root, Atoms::getIfExists (display, "_NET_WORKAREA"));
+
+    if (areas.size() <= desktop)
+        return {};
+
+    return { areas[desktop] };
 }
 
 Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
@@ -2877,13 +2896,8 @@ Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
             {
                 auto rootWindow = X11Symbols::getInstance()->xRootWindow (display, i);
 
-                if (workAreaHints != None)
-                {
-                    XWindowSystemUtilities::GetXProperty prop (display, rootWindow, workAreaHints, 0, 4, false, XA_CARDINAL);
-
-                    if (! hasWorkAreaData (prop))
-                        continue;
-                }
+                if (workAreaHints != None && getWorkAreas (display, rootWindow, workAreaHints).empty())
+                    continue;
 
                 if (auto screens = makeDeletedPtr (X11Symbols::getInstance()->xRRGetScreenResources (display, rootWindow),
                                                    [] (XRRScreenResources* srs) { X11Symbols::getInstance()->xRRFreeScreenResources (srs); }))
@@ -2990,17 +3004,13 @@ Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
 
             for (int i = 0; i < numMonitors; ++i)
             {
-                XWindowSystemUtilities::GetXProperty prop (display,
-                                                           X11Symbols::getInstance()->xRootWindow (display, i),
-                                                           workAreaHints, 0, 4, false, XA_CARDINAL);
+                const auto workAreas = getWorkAreas (display, X11Symbols::getInstance()->xRootWindow (display, i), workAreaHints);
 
-                auto workArea = getWorkArea (prop);
-
-                if (! workArea.isEmpty())
+                if (! workAreas.empty() && ! workAreas.front().isEmpty())
                 {
                     Displays::Display d;
 
-                    d.physicalBounds = workArea;
+                    d.physicalBounds = workAreas.front();
                     d.logicalBounds = d.physicalBounds.toFloat();
                     d.isMain = displays.isEmpty();
                     d.scale = masterScale;
@@ -3025,8 +3035,18 @@ Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
         }
     }
 
+    const auto workAreas = getWorkAreasForCurrentDesktop (display, displays.size());
+
     for (auto& d : displays)
-        d.userBounds = d.logicalBounds; // JUCE currently does not support requesting the user area on Linux
+    {
+        const auto workArea = std::find_if (workAreas.begin(), workAreas.end(), [&d] (const auto& area)
+        {
+            return area.intersects (d.physicalBounds);
+        });
+
+        d.userBounds = (workArea != workAreas.end() ? workArea->getIntersection (d.physicalBounds)
+                                                    : d.physicalBounds).toFloat();
+    }
 
     return displays;
 }
