@@ -217,7 +217,6 @@ public:
 
         updateScaleFactorFromNewBounds (correctedNewBounds, true);
         physicalBounds = correctedNewBounds;
-        fullScreen = isNowFullScreen;
 
         const WeakReference deletionChecker (&component);
 
@@ -233,6 +232,9 @@ public:
                                                                                  isNowFullScreen);
             moveResizeSerial = jmax (moveResizeSerial, optionalSerial.value_or (0));
         }
+
+        // The code above needs the previous state to detect a window leaving full screen.
+        fullScreen = isNowFullScreen;
 
         if (deletionChecker != nullptr)
         {
