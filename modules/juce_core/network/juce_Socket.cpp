@@ -311,8 +311,10 @@ namespace SocketHelpers
         return (int) bytesRead;
     }
 
+    enum class Operation { read, write, connect };
+
     static int waitForReadiness (std::atomic<int>& handle, CriticalSection& readLock,
-                                 bool forReading, int timeoutMsecs) noexcept
+                                 Operation operation, int timeoutMsecs) noexcept
     {
         // avoid race-condition
         CriticalSection::ScopedTryLockType lock (readLock);
@@ -353,22 +355,29 @@ namespace SocketHelpers
             timeoutp = nullptr;
         }
 
-        fd_set rset, wset;
+        fd_set rset, wset, eset;
         FD_ZERO (&rset);
         FD_SET ((SOCKET) h, &rset);
         FD_ZERO (&wset);
         FD_SET ((SOCKET) h, &wset);
+        FD_ZERO (&eset);
+        FD_SET ((SOCKET) h, &eset);
 
+        const auto forReading = operation == Operation::read;
         fd_set* prset = forReading ? &rset : nullptr;
         fd_set* pwset = forReading ? nullptr : &wset;
 
+        // Winsock reports a failed connection attempt in the exception set. On a connected socket
+        // that set also reports urgent data, which mustn't end a wait to write.
+        fd_set* peset = operation == Operation::connect ? &eset : nullptr;
+
         // NB - need to use select() here as WSAPoll is broken on Windows
-        if (select ((int) h + 1, prset, pwset, nullptr, timeoutp) < 0 || hasErrorOccurred())
+        if (select ((int) h + 1, prset, pwset, peset, timeoutp) < 0 || hasErrorOccurred())
             return -1;
 
         return FD_ISSET (h, forReading ? &rset : &wset) ? 1 : 0;
       #else
-        short eventsFlag = (forReading ? POLLIN : POLLOUT);
+        short eventsFlag = (operation == Operation::read ? POLLIN : POLLOUT);
         pollfd pfd { (SocketHandle) h, eventsFlag, 0 };
 
         int result = 0;
@@ -471,7 +480,7 @@ namespace SocketHelpers
                         {
                             std::atomic<int> cvHandle { (int) newHandle };
 
-                            if (waitForReadiness (cvHandle, readLock, false, timeOutMillisecs) == 1)
+                            if (waitForReadiness (cvHandle, readLock, Operation::connect, timeOutMillisecs) == 1)
                                 success = true;
                         }
                     }
@@ -568,7 +577,9 @@ int StreamingSocket::write (const void* sourceBuffer, int numBytesToWrite)
 //==============================================================================
 int StreamingSocket::waitUntilReady (bool readyForReading, int timeoutMsecs)
 {
-    return connected ? SocketHelpers::waitForReadiness (handle, readLock, readyForReading, timeoutMsecs)
+    const auto operation = readyForReading ? SocketHelpers::Operation::read : SocketHelpers::Operation::write;
+
+    return connected ? SocketHelpers::waitForReadiness (handle, readLock, operation, timeoutMsecs)
                      : -1;
 }
 
@@ -776,7 +787,9 @@ int DatagramSocket::waitUntilReady (bool readyForReading, int timeoutMsecs)
     if (handle < 0)
         return -1;
 
-    return SocketHelpers::waitForReadiness (handle, readLock, readyForReading, timeoutMsecs);
+    const auto operation = readyForReading ? SocketHelpers::Operation::read : SocketHelpers::Operation::write;
+
+    return SocketHelpers::waitForReadiness (handle, readLock, operation, timeoutMsecs);
 }
 
 int DatagramSocket::read (void* destBuffer, int maxBytesToRead, bool shouldBlock)
@@ -920,6 +933,23 @@ struct SocketTests final : public UnitTest
 
             StreamingSocket socket;
             expect (socket.connect ("localhost", socketServer.getBoundPort(), 5000));
+        }
+
+        beginTest ("StreamingSocket stops waiting when a connection is refused");
+        {
+            const auto unusedPort = std::invoke ([&]
+            {
+                StreamingSocket socketServer;
+                expect (socketServer.createListener (0, localHost.toString()));
+                return socketServer.getBoundPort();
+            });
+
+            constexpr auto timeOutMillisecs = 20000;
+            const auto startTime = Time::getMillisecondCounter();
+
+            StreamingSocket socket;
+            expect (! socket.connect (localHost.toString(), unusedPort, timeOutMillisecs));
+            expectLessThan ((int) (Time::getMillisecondCounter() - startTime), timeOutMillisecs / 2);
         }
 
         beginTest ("DatagramSocket");
