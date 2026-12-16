@@ -115,6 +115,8 @@ XWindowSystemUtilities::Atoms::Atoms (::Display* display)
     windowStateHidden            = getIfExists (display, "_NET_WM_STATE_HIDDEN");
     windowStateMaximisedHorz     = getIfExists (display, "_NET_WM_STATE_MAXIMIZED_HORZ");
     windowStateMaximisedVert     = getIfExists (display, "_NET_WM_STATE_MAXIMIZED_VERT");
+    workArea                     = getIfExists (display, "_NET_WORKAREA");
+    currentDesktop               = getIfExists (display, "_NET_CURRENT_DESKTOP");
 
     XdndAware                    = getCreating (display, "XdndAware");
     XdndEnter                    = getCreating (display, "XdndEnter");
@@ -2878,6 +2880,23 @@ static std::vector<Rectangle<int>> getWorkAreasForCurrentDesktop (::Display* dis
     return { areas[desktop] };
 }
 
+bool XWindowSystem::updateWorkAreas (Atom changedProperty)
+{
+    if (changedProperty != atoms.workArea && changedProperty != atoms.currentDesktop)
+        return false;
+
+    auto* desktop = Desktop::getInstanceWithoutCreating();
+
+    if (desktop == nullptr)
+        return false;
+
+    const auto numDisplays = desktop->getDisplays().displays.size();
+    const auto oldAreas = std::exchange (currentWorkAreas, getWorkAreasForCurrentDesktop (display, numDisplays));
+
+    // Finding the displays can be slow, so switching between desktops with the same areas is ignored
+    return changedProperty == atoms.workArea || oldAreas != currentWorkAreas;
+}
+
 Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
 {
     Array<Displays::Display> displays;
@@ -3617,7 +3636,7 @@ bool XWindowSystem::initialiseXDisplay()
     // Create our message window (this will never be mapped)
     auto screen = X11Symbols::getInstance()->xDefaultScreen (display);
     auto root = X11Symbols::getInstance()->xRootWindow (display, screen);
-    X11Symbols::getInstance()->xSelectInput (display, root, SubstructureNotifyMask);
+    X11Symbols::getInstance()->xSelectInput (display, root, SubstructureNotifyMask | PropertyChangeMask);
 
     // We're only interested in client messages for this window, which are always sent
     XSetWindowAttributes swa;
@@ -4594,6 +4613,9 @@ void XWindowSystem::windowMessageReceive (XEvent& event)
                 instance->handleWindowMessage (peer, event);
                 return;
             }
+
+            if (event.type == PropertyNotify && instance->updateWorkAreas (event.xproperty.atom))
+                NullCheckedInvocation::invoke (instance->displaysChangedCallback);
 
             if (event.type != ConfigureNotify)
                 return;

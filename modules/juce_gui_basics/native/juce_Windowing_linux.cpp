@@ -869,9 +869,17 @@ void Desktop::setKioskComponent (Component* comp, bool enableOrDisable, bool)
 
 void Displays::findDisplays (const Desktop& desktop)
 {
-    if (XWindowSystem::getInstance()->getDisplay() != nullptr)
+    if (auto* windowSystem = XWindowSystem::getInstance(); windowSystem->getDisplay() != nullptr)
     {
-        displays = XWindowSystem::getInstance()->findDisplays (desktop.getGlobalScaleFactor());
+        // The callback re-enters findDisplays() through refresh(), so register it only once.
+        if (! windowSystem->hasDisplaysChangedCallback())
+            windowSystem->setDisplaysChangedCallback ([]
+            {
+                if (auto* currentDesktop = Desktop::getInstanceWithoutCreating())
+                    currentDesktop->displays->refresh();
+            });
+
+        displays = windowSystem->findDisplays (desktop.getGlobalScaleFactor());
 
         if (! displays.isEmpty())
             updateToLogical();
