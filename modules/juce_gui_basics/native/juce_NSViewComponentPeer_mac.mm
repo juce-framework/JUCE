@@ -1519,8 +1519,10 @@ public:
 
         const auto scale = getComponent().getDesktopScaleFactor();
 
-        auto pos            = detail::ScalingHelpers::unscaledScreenPosToScaled (scale, convertToRectInt (flippedScreenRect (r)));
-        const auto original = detail::ScalingHelpers::unscaledScreenPosToScaled (scale, convertToRectInt (flippedScreenRect ([window frame])));
+        const auto unscaledPos = convertToRectInt (flippedScreenRect (r));
+        const auto scaledPos   = detail::ScalingHelpers::unscaledScreenPosToScaled (scale, unscaledPos);
+        auto pos               = scaledPos;
+        const auto original    = detail::ScalingHelpers::unscaledScreenPosToScaled (scale, convertToRectInt (flippedScreenRect ([window frame])));
 
         const auto screenBounds = Desktop::getInstance().getDisplays().getTotalBounds (true);
 
@@ -1539,7 +1541,23 @@ public:
         constrainer->checkBounds (pos, original, screenBounds,
                                   isStretchingTop, isStretchingLeft, isStretchingBottom, isStretchingRight);
 
-        return flippedScreenRect (makeCGRect (detail::ScalingHelpers::scaledScreenPosToUnscaled (scale, pos)));
+        if (pos == scaledPos)
+            return r;
+
+        // Only the edges moved by the constrainer are converted back from the scaled position, the round trip
+        // between the unscaled and the scaled positions would otherwise move the other edges by a pixel.
+        const auto constrainedPos = detail::ScalingHelpers::scaledScreenPosToUnscaled (scale, pos);
+        const auto getEdge = [] (int scaledEdge, int constrainedEdge, int unscaledEdge, int constrainedUnscaledEdge)
+        {
+            return scaledEdge == constrainedEdge ? unscaledEdge : constrainedUnscaledEdge;
+        };
+
+        const auto left   = getEdge (scaledPos.getX(),      pos.getX(),      unscaledPos.getX(),      constrainedPos.getX());
+        const auto top    = getEdge (scaledPos.getY(),      pos.getY(),      unscaledPos.getY(),      constrainedPos.getY());
+        const auto right  = getEdge (scaledPos.getRight(),  pos.getRight(),  unscaledPos.getRight(),  constrainedPos.getRight());
+        const auto bottom = getEdge (scaledPos.getBottom(), pos.getBottom(), unscaledPos.getBottom(), constrainedPos.getBottom());
+
+        return flippedScreenRect (makeCGRect (Rectangle<int>::leftTopRightBottom (left, top, right, bottom)));
     }
 
     static void showArrowCursorIfNeeded()
