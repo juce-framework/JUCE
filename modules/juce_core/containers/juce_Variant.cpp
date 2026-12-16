@@ -695,22 +695,25 @@ bool canCompare (const var& v1, const var& v2)
     return v1.type->isComparable && v2.type->isComparable;
 }
 
-static int compare (const var& v1, const var& v2)
+template <typename Comparator>
+static bool compare (const var& v1, const var& v2, Comparator&& comparator)
 {
-    if (v1.isString() && v2.isString())
-        return v1.toString().compare (v2.toString());
+    if (! canCompare (v1, v2))
+        return false;
 
-    const auto d1 = static_cast<double> (v1);
-    const auto d2 = static_cast<double> (v2);
-    return exactlyEqual (d1, d2) ? 0 : (d1 < d2 ? -1 : 1);
+    if (v1.isString() && v2.isString())
+        return comparator (v1.toString().compare (v2.toString()), 0);
+
+    // The comparator is applied to the values directly, so that every comparison with NaN is false
+    return comparator (static_cast<double> (v1), static_cast<double> (v2));
 }
 
 bool operator== (const var& v1, const var& v2)     { return v1.equals (v2); }
 bool operator!= (const var& v1, const var& v2)     { return ! v1.equals (v2); }
-bool operator<  (const var& v1, const var& v2)     { return canCompare (v1, v2) && compare (v1, v2) <  0; }
-bool operator>  (const var& v1, const var& v2)     { return canCompare (v1, v2) && compare (v1, v2) >  0; }
-bool operator<= (const var& v1, const var& v2)     { return canCompare (v1, v2) && compare (v1, v2) <= 0; }
-bool operator>= (const var& v1, const var& v2)     { return canCompare (v1, v2) && compare (v1, v2) >= 0; }
+bool operator<  (const var& v1, const var& v2)     { return compare (v1, v2, std::less<>{}); }
+bool operator>  (const var& v1, const var& v2)     { return compare (v1, v2, std::greater<>{}); }
+bool operator<= (const var& v1, const var& v2)     { return compare (v1, v2, std::less_equal<>{}); }
+bool operator>= (const var& v1, const var& v2)     { return compare (v1, v2, std::greater_equal<>{}); }
 
 bool operator== (const var& v1, const String& v2)  { return v1.toString() == v2; }
 bool operator!= (const var& v1, const String& v2)  { return v1.toString() != v2; }
@@ -1114,6 +1117,54 @@ public:
                 expect (nan != v);
                 expect (v != nan);
             }
+        });
+
+        testCase ("NaN is unordered with respect to all numbers", [&]
+        {
+            const auto expectUnordered = [&] (const var& a, const var& b)
+            {
+                expect (! (a < b));
+                expect (! (a > b));
+                expect (! (a <= b));
+                expect (! (a >= b));
+            };
+
+            const var nan { std::numeric_limits<double>::quiet_NaN() };
+            const var inf { std::numeric_limits<double>::infinity() };
+            const var negativeInf { -std::numeric_limits<double>::infinity() };
+
+            for (const auto& v : { nan, negativeInf, var { -1.5 }, var { 0 }, var { (int64) 1 }, var { true }, var { "2" }, inf })
+            {
+                expectUnordered (nan, v);
+                expectUnordered (v, nan);
+            }
+
+            // A string is converted to a number when it's compared with one
+            expectUnordered ("nan", 1);
+            expectUnordered (1, "nan");
+        });
+
+        testCase ("Strings are ordered alphabetically, and as numbers when compared with a number", [&]
+        {
+            const auto expectAscending = [&] (const var& lower, const var& higher)
+            {
+                expect (lower < higher);
+                expect (lower <= higher);
+                expect (higher > lower);
+                expect (higher >= lower);
+                expect (! (lower > higher));
+                expect (! (lower >= higher));
+                expect (! (higher < lower));
+                expect (! (higher <= lower));
+            };
+
+            expectAscending ("abc", "nan");
+            expectAscending ("10", "9");
+            expectAscending (9, "10");
+            expectAscending ("9", 10);
+
+            expect (var ("nan") <= var ("nan"));
+            expect (var ("nan") >= var ("nan"));
         });
     }
 };
