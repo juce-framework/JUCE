@@ -117,25 +117,29 @@ void Desktop::setKioskComponent (Component* comp, bool enableOrDisable, bool)
 
 void Displays::findDisplays (const Desktop& desktop)
 {
-    if (isUsingWaylandBackend())
+    const auto registerForChanges = [] (auto& backend)
     {
-        auto* windowSystem = WaylandWindowSystem::getInstance();
-
         // The callback re-enters findDisplays() through refresh(), so register it only once.
-        if (! windowSystem->hasDisplaysChangedCallback())
-            windowSystem->setDisplaysChangedCallback ([]
+        if (! backend.hasDisplaysChangedCallback())
+            backend.setDisplaysChangedCallback ([]
             {
                 if (auto* currentDesktop = Desktop::getInstanceWithoutCreating())
                     currentDesktop->displays->refresh();
             });
+    };
 
+    if (isUsingWaylandBackend())
+    {
+        auto* windowSystem = WaylandWindowSystem::getInstance();
+        registerForChanges (*windowSystem);
         displays = windowSystem->findDisplays (desktop.getGlobalScaleFactor());
         return;
     }
 
-    if (XWindowSystem::getInstance()->getDisplay() != nullptr)
+    if (auto* windowSystem = XWindowSystem::getInstance(); windowSystem->getDisplay() != nullptr)
     {
-        displays = XWindowSystem::getInstance()->findDisplays (desktop.getGlobalScaleFactor());
+        registerForChanges (*windowSystem);
+        displays = windowSystem->findDisplays (desktop.getGlobalScaleFactor());
 
         if (! displays.isEmpty())
             updateToLogical();

@@ -95,7 +95,7 @@ namespace XWindowSystemUtilities
         static constexpr unsigned long DndVersion = 3;
 
         Atom protocols, protocolList[3], changeState, state, userTime, activeWin, pid, windowType, windowState,
-             windowStateHidden, windowStateMaximisedHorz, windowStateMaximisedVert,
+             windowStateHidden, windowStateMaximisedHorz, windowStateMaximisedVert, workArea, currentDesktop,
              XdndAware, XdndEnter, XdndLeave, XdndPosition, XdndStatus, XdndDrop, XdndFinished, XdndSelection,
              XdndTypeList, XdndActionList, XdndActionDescription, XdndActionCopy, XdndActionPrivate,
              XembedMsgType, XembedInfo, allowedActions[5], allowedMimeTypes[4], utf8String, clipboard, targets;
@@ -241,6 +241,8 @@ public:
     ModifierKeys getNativeRealtimeModifiers() const;
 
     Array<Displays::Display> findDisplays (float masterScale) const;
+    void setDisplaysChangedCallback (std::function<void()> callback)  { displaysChangedCallback = std::move (callback); }
+    bool hasDisplaysChangedCallback() const noexcept                  { return displaysChangedCallback != nullptr; }
 
     ::Window createKeyProxy (::Window);
     void deleteKeyProxy (::Window) const;
@@ -375,6 +377,12 @@ private:
    #if JUCE_USE_XSHM
     std::map<::Window, int> shmPaintsPendingMap;
    #endif
+
+    // Returns true if the displays need to be found again
+    bool updateWorkAreas (Atom changedProperty);
+
+    std::function<void()> displaysChangedCallback;
+    std::vector<Rectangle<int>> currentWorkAreas;
 
     int shmCompletionEvent = 0;
     unsigned char pointerMap[9]{};
