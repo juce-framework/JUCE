@@ -543,7 +543,7 @@ void WaylandWindowSystem::dispatchPendingEvents()
 
     const auto connectionFailedAfter = [this, symbols, displayPtr] (int result)
     {
-        if (result >= 0)
+        if (0 <= result)
             return false;
 
         // Display operations may fail for recoverable reasons such as EAGAIN.
@@ -564,11 +564,10 @@ void WaylandWindowSystem::dispatchPendingEvents()
 
     const ScopeGuard scope { [&] { loopListeners.call ([&] (auto& l) { l.waylandDidDispatchPendingEvents(); }); } };
 
-    // libdecor's dispatch reads the display itself and pumps whatever its decoration plugin needs.
     if (libdecorContext != nullptr)
     {
-        if (connectionFailedAfter (LibdecorAPI::dispatch (libdecorContext.get(), 0)))
-            return;
+        // libdecor's dispatch reads the display itself and pumps whatever its decoration plugin needs.
+        const auto result = LibdecorAPI::dispatch (libdecorContext.get(), 0);
 
         // A libdecor error results in no decorations. Later windows use plain xdg-shell,
         // and the wl_display calls below take over on the registered fd, which stays open because a
@@ -578,7 +577,7 @@ void WaylandWindowSystem::dispatchPendingEvents()
             libdecorContext.reset();
             DBG ("Wayland: libdecor stopped working, new windows will be undecorated");
         }
-        else
+        else if (0 <= result)
         {
             // libdecor's dispatch might have invoked callbacks that queue new Wayland requests.
             flush();
@@ -586,6 +585,8 @@ void WaylandWindowSystem::dispatchPendingEvents()
         }
     }
 
+    // libdecor gives up before reading if it can't send requests, which is the case once the
+    // compositor has closed the connection. The calls below read the error that it sent.
     if (connectionFailedAfter (symbols->wl_display_dispatch_pending (displayPtr)))
         return;
 
@@ -609,7 +610,7 @@ void WaylandWindowSystem::dispatchPendingEvents()
     if (connectionFailedAfter (readResult))
         return;
 
-    if (readResult >= 0 && connectionFailedAfter (symbols->wl_display_dispatch_pending (displayPtr)))
+    if (0 <= readResult && connectionFailedAfter (symbols->wl_display_dispatch_pending (displayPtr)))
         return;
 
     connectionFailedAfter (symbols->wl_display_flush (displayPtr));
