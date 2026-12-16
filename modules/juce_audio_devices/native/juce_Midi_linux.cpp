@@ -534,11 +534,10 @@ struct AlsaMidiHelpers
             snd_seq_t* handle{};
             const auto error = snd_seq_open (&handle, "default", SND_SEQ_OPEN_DUPLEX, 0);
 
+            // Opening the sequencer is likely to fail for apps running in containers or on WSL2.
+            // In that case we won't have MIDI, but audio may still work.
             if (error != 0 || handle == nullptr)
-            {
-                jassertfalse;
                 return {};
-            }
 
             snd_seq_nonblock (handle, SND_SEQ_NONBLOCK);
             snd_seq_set_client_name (handle, getAlsaMidiName().toRawUTF8());
