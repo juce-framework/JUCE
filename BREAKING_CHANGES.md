@@ -4,6 +4,31 @@
 
 ## Change
 
+JSON::parse() and JSON::fromString() now read integers that don't fit in an
+int64 as the nearest double, or as (+/-)inf if they are too large for a double.
+They previously overflowed, which usually produced an unrelated int or int64.
+
+**Possible Issues**
+
+A uint64 greater than the maximum int64 used to wrap to a negative int64, and
+casting that back to uint64 happened to restore the original number. Such
+numbers are now doubles, which can't hold all of their digits.
+
+**Workaround**
+
+Store integers that need more than 63 bits, such as hashes or identifiers, as
+strings in the JSON document.
+
+**Rationale**
+
+Overflowing an int64 is undefined behaviour, and the resulting number could
+have the wrong sign and magnitude. The JSON specification, RFC 8259, recommends
+approximating numbers to the precision of a double, and other JSON libraries
+also read integers that are too large for their integer types as doubles.
+
+
+## Change
+
 String::fromUTF8 (const char8_t*, int) now treats its second argument as a
 number of bytes, as its documentation says and as the const char* overload
 does. It was previously treated as a number of characters.
