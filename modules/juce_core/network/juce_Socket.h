@@ -451,12 +451,13 @@ public:
 
 private:
     //==============================================================================
+    struct ServerAddress;
+
     SocketOptions options;
     std::atomic<int> handle { -1 };
     bool isBound = false;
-    String lastBindAddress, lastServerHost;
-    int lastServerPort = -1;
-    void* lastServerAddress = nullptr;
+    String lastBindAddress;
+    std::unique_ptr<ServerAddress> lastServerAddress;
     mutable CriticalSection readLock;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DatagramSocket)

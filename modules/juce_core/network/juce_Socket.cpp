@@ -388,7 +388,9 @@ namespace SocketHelpers
       #endif
     }
 
-    static addrinfo* getAddressInfo (bool isDatagram, const String& hostName, int portNumber)
+    using AddressInfo = std::unique_ptr<addrinfo, FunctionPointerDestructor<freeaddrinfo>>;
+
+    static AddressInfo getAddressInfo (bool isDatagram, const String& hostName, int portNumber)
     {
         struct addrinfo hints;
         zerostruct (hints);
@@ -400,9 +402,9 @@ namespace SocketHelpers
         struct addrinfo* info = nullptr;
 
         if (getaddrinfo (hostName.toRawUTF8(), String (portNumber).toRawUTF8(), &hints, &info) == 0)
-            return info;
+            return AddressInfo { info };
 
-        return nullptr;
+        return {};
     }
 
     static bool connectSocket (std::atomic<int>& handle,
@@ -414,9 +416,9 @@ namespace SocketHelpers
     {
         bool success = false;
 
-        if (auto* info = getAddressInfo (false, hostName, portNumber))
+        if (const auto info = getAddressInfo (false, hostName, portNumber))
         {
-            for (auto* i = info; i != nullptr; i = i->ai_next)
+            for (auto* i = info.get(); i != nullptr; i = i->ai_next)
             {
                 auto newHandle = socket (i->ai_family, i->ai_socktype, 0);
 
@@ -454,8 +456,6 @@ namespace SocketHelpers
                    #endif
                 }
             }
-
-            freeaddrinfo (info);
 
             if (success)
             {
@@ -670,6 +670,13 @@ bool StreamingSocket::isLocal() const noexcept
 
 //==============================================================================
 //==============================================================================
+struct DatagramSocket::ServerAddress
+{
+    String hostName;
+    int portNumber;
+    SocketHelpers::AddressInfo info;
+};
+
 DatagramSocket::DatagramSocket (bool canBroadcast, const SocketOptions& optionsIn)
     : options { optionsIn }
 {
@@ -686,9 +693,6 @@ DatagramSocket::DatagramSocket (bool canBroadcast, const SocketOptions& optionsI
 
 DatagramSocket::~DatagramSocket()
 {
-    if (lastServerAddress != nullptr)
-        freeaddrinfo (static_cast<struct addrinfo*> (lastServerAddress));
-
     shutdown();
 }
 
@@ -770,24 +774,24 @@ int DatagramSocket::write (const String& remoteHostname, int remotePortNumber,
     if (handle < 0)
         return -1;
 
-    struct addrinfo*& info = reinterpret_cast<struct addrinfo*&> (lastServerAddress);
-
-    // getaddrinfo can be quite slow so cache the result of the address lookup
-    if (info == nullptr || remoteHostname != lastServerHost || remotePortNumber != lastServerPort)
+    // Looking up a host name can be quite slow, so cache the result
+    if (lastServerAddress == nullptr
+        || remoteHostname != lastServerAddress->hostName
+        || remotePortNumber != lastServerAddress->portNumber)
     {
-        if (info != nullptr)
-            freeaddrinfo (info);
+        auto info = SocketHelpers::getAddressInfo (true, remoteHostname, remotePortNumber);
 
-        if ((info = SocketHelpers::getAddressInfo (true, remoteHostname, remotePortNumber)) == nullptr)
+        if (info == nullptr)
             return -1;
 
-        lastServerHost = remoteHostname;
-        lastServerPort = remotePortNumber;
+        lastServerAddress = std::make_unique<ServerAddress> (ServerAddress { remoteHostname, remotePortNumber, std::move (info) });
     }
+
+    const auto& info = *lastServerAddress->info;
 
     return (int) ::sendto ((SocketHandle) handle.load(), (const char*) sourceBuffer,
                            (juce_recvsend_size_t) numBytesToWrite, 0,
-                           info->ai_addr, (socklen_t) info->ai_addrlen);
+                           info.ai_addr, (socklen_t) info.ai_addrlen);
 }
 
 bool DatagramSocket::joinMulticast (const String& multicastIPAddress)
