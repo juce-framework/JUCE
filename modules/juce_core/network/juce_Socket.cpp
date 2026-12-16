@@ -409,7 +409,8 @@ namespace SocketHelpers
         AddressInfo::element_type hints;
         zerostruct (hints);
 
-        hints.ai_family = AF_UNSPEC;
+        // An IPv4 socket can't send to an IPv6 address
+        hints.ai_family = isDatagram ? AF_INET : AF_UNSPEC;
         hints.ai_socktype = isDatagram ? SOCK_DGRAM : SOCK_STREAM;
         hints.ai_flags = AI_NUMERICSERV;
 
@@ -817,7 +818,8 @@ int DatagramSocket::write (const String& remoteHostname, int remotePortNumber,
 {
     jassert (SocketHelpers::isValidPortNumber (remotePortNumber));
 
-    if (handle < 0)
+    // Some platforms resolve an empty name to the local machine
+    if (handle < 0 || remoteHostname.isEmpty())
         return -1;
 
     // Looking up a host name can be quite slow, so cache the result
@@ -968,6 +970,27 @@ struct SocketTests final : public UnitTest
 
             expect (socket.getBoundPort() == -1);
             expect (static_cast<SocketHandle> (socket.getRawSocketHandle()) == invalidSocket);
+        }
+
+        beginTest ("DatagramSocket sends to a host name");
+        {
+            DatagramSocket receiver;
+            expect (receiver.bindToPort (0, localHost.toString()));
+
+            const char sent = 'x';
+            DatagramSocket sender;
+            expectEquals (sender.write ("localhost", receiver.getBoundPort(), &sent, 1), 1);
+
+            char received = 0;
+            expectEquals (receiver.waitUntilReady (true, 5000), 1);
+            expectEquals (receiver.read (&received, 1, false), 1);
+            expect (received == sent);
+        }
+
+        beginTest ("DatagramSocket doesn't send to an empty host name");
+        {
+            DatagramSocket socket;
+            expectEquals (socket.write ({}, portNum, "x", 1), -1);
         }
     }
 };
