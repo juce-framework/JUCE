@@ -369,7 +369,8 @@ public:
         {
             const auto usingNativeTitleBar = ((getStyleFlags() & windowHasTitleBar) != 0);
 
-            if (usingNativeTitleBar)
+            // The window manager may have maximised a window that has no native title bar.
+            if (usingNativeTitleBar || ! shouldBeFullScreen)
                 XWindowSystem::getInstance()->setMaximised (windowH, shouldBeFullScreen);
 
             if (shouldBeFullScreen)
@@ -546,7 +547,16 @@ public:
         }
 
         physicalBounds = XWindowSystem::getInstance()->getWindowBounds (windowH, parentWindow);
-        fullScreen = XWindowSystem::getInstance()->isFullScreen (windowH);
+
+        const auto isMaximised = XWindowSystem::getInstance()->isFullScreen (windowH);
+        const auto wasMaximised = std::exchange (maximisedByWindowManager, isMaximised);
+        const auto usingNativeTitleBar = (getStyleFlags() & windowHasTitleBar) != 0;
+
+        // Without a native title bar, setFullScreen only resizes the window, so the window manager
+        // doesn't report it as maximised.
+        if (usingNativeTitleBar || isMaximised != wasMaximised)
+            fullScreen = isMaximised;
+
         updateScaleFactorFromNewBounds (physicalBounds, true);
 
         if (isConstrainedNativeWindow())
@@ -831,7 +841,7 @@ private:
     std::optional<Rectangle<int>> boundsForTransientWindows;
     std::optional<Point<int>> hostScreenPosition;
     ComponentPeer::OptionalBorderSize windowBorder;
-    bool fullScreen = false, isAlwaysOnTop = false;
+    bool fullScreen = false, maximisedByWindowManager = false, isAlwaysOnTop = false;
     std::optional<double> scaleFactorOverride;
     double currentScaleFactor = 1.0;
     Array<Component*> glRepaintListeners;
