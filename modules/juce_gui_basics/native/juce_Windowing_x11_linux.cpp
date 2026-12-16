@@ -324,13 +324,21 @@ public:
 
     void setMinimised (bool shouldBeMinimised) override
     {
-        if (shouldBeMinimised && isModalOrBlockedByModal())
-            return;
-
         if (shouldBeMinimised)
-            XWindowSystem::getInstance()->setMinimised (windowH, shouldBeMinimised);
-        else
-            setVisible (true);
+        {
+            if (! isModalOrBlockedByModal())
+                XWindowSystem::getInstance()->setMinimised (windowH, true);
+
+            return;
+        }
+
+        const auto wasMinimised = isMinimised();
+        setVisible (true);
+
+        // Some window managers, including Mutter, keep a minimised window mapped, so mapping it
+        // doesn't restore it.
+        if (wasMinimised)
+            XWindowSystem::getInstance()->setMinimised (windowH, false);
     }
 
     bool isMinimised() const override
