@@ -388,23 +388,56 @@ namespace SocketHelpers
       #endif
     }
 
+   #if JUCE_WINDOWS
+    using AddressInfo = std::unique_ptr<ADDRINFOEXW, FunctionPointerDestructor<FreeAddrInfoExW>>;
+   #else
     using AddressInfo = std::unique_ptr<addrinfo, FunctionPointerDestructor<freeaddrinfo>>;
+   #endif
 
-    static AddressInfo getAddressInfo (bool isDatagram, const String& hostName, int portNumber)
+    static AddressInfo getAddressInfo (bool isDatagram, const String& hostName, int portNumber,
+                                       [[maybe_unused]] int timeOutMillisecs)
     {
-        struct addrinfo hints;
+        AddressInfo::element_type hints;
         zerostruct (hints);
 
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = isDatagram ? SOCK_DGRAM : SOCK_STREAM;
         hints.ai_flags = AI_NUMERICSERV;
 
-        struct addrinfo* info = nullptr;
+        AddressInfo::pointer info = nullptr;
+        const String service (portNumber);
 
-        if (getaddrinfo (hostName.toRawUTF8(), String (portNumber).toRawUTF8(), &hints, &info) == 0)
-            return AddressInfo { info };
+       #if JUCE_WINDOWS
+        const std::unique_ptr<void, FunctionPointerDestructor<CloseHandle>> event { CreateEventW (nullptr, TRUE, FALSE, nullptr) };
 
-        return {};
+        if (event == nullptr)
+            return {};
+
+        OVERLAPPED overlapped;
+        zerostruct (overlapped);
+        overlapped.hEvent = event.get();
+
+        timeval timeout { timeOutMillisecs / 1000, (timeOutMillisecs % 1000) * 1000 };
+
+        const auto error = std::invoke ([&]
+        {
+            // GetAddrInfoExW rejects a timeout unless the request is overlapped
+            const auto result = GetAddrInfoExW (hostName.toWideCharPointer(), service.toWideCharPointer(),
+                                                NS_DNS, nullptr, &hints, &info,
+                                                timeOutMillisecs > 0 ? &timeout : nullptr,
+                                                &overlapped, nullptr, nullptr);
+
+            if (result != WSA_IO_PENDING)
+                return result;
+
+            WaitForSingleObject (event.get(), INFINITE);
+            return GetAddrInfoExOverlappedResult (&overlapped);
+        });
+       #else
+        const auto error = getaddrinfo (hostName.toRawUTF8(), service.toRawUTF8(), &hints, &info);
+       #endif
+
+        return AddressInfo { error == 0 ? info : nullptr };
     }
 
     static bool connectSocket (std::atomic<int>& handle,
@@ -416,7 +449,7 @@ namespace SocketHelpers
     {
         bool success = false;
 
-        if (const auto info = getAddressInfo (false, hostName, portNumber))
+        if (const auto info = getAddressInfo (false, hostName, portNumber, timeOutMillisecs))
         {
             for (auto* i = info.get(); i != nullptr; i = i->ai_next)
             {
@@ -779,7 +812,7 @@ int DatagramSocket::write (const String& remoteHostname, int remotePortNumber,
         || remoteHostname != lastServerAddress->hostName
         || remotePortNumber != lastServerAddress->portNumber)
     {
-        auto info = SocketHelpers::getAddressInfo (true, remoteHostname, remotePortNumber);
+        auto info = SocketHelpers::getAddressInfo (true, remoteHostname, remotePortNumber, -1);
 
         if (info == nullptr)
             return -1;
@@ -878,6 +911,15 @@ struct SocketTests final : public UnitTest
             expect (socket.getHostName().isEmpty());
             expect (socket.getBoundPort() == -1);
             expect (static_cast<SocketHandle> (socket.getRawSocketHandle()) == invalidSocket);
+        }
+
+        beginTest ("StreamingSocket connects to a host name");
+        {
+            StreamingSocket socketServer;
+            expect (socketServer.createListener (0, localHost.toString()));
+
+            StreamingSocket socket;
+            expect (socket.connect ("localhost", socketServer.getBoundPort(), 5000));
         }
 
         beginTest ("DatagramSocket");
