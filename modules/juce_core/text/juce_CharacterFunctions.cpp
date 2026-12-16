@@ -714,6 +714,28 @@ public:
                 logMessage ("The de_DE.UTF-8 locale is unavailable, skipping test");
             }
         });
+
+        testCase ("getIntValue reads integers up to the limits of the type", [&]
+        {
+            const auto expectReadsInt = [&] (const char* text, auto expected)
+            {
+                const auto data = asciiToMemoryBlock (text, false);
+                const CharPointerType charPtr { (CharType*) data.getData() };
+                expectEquals (CharacterFunctions::getIntValue<decltype (expected)> (charPtr), expected);
+            };
+
+            expectReadsInt ("0", 0);
+            expectReadsInt ("-0", 0);
+            expectReadsInt ("-123", -123);
+            expectReadsInt ("2147483647", std::numeric_limits<int>::max());
+            expectReadsInt ("-2147483647", -std::numeric_limits<int>::max());
+            expectReadsInt ("-2147483648", std::numeric_limits<int>::min());
+
+            expectReadsInt ("-123", (int64) -123);
+            expectReadsInt ("9223372036854775807", std::numeric_limits<int64>::max());
+            expectReadsInt ("-9223372036854775807", -std::numeric_limits<int64>::max());
+            expectReadsInt ("-9223372036854775808", std::numeric_limits<int64>::min());
+        });
     }
 };
 
