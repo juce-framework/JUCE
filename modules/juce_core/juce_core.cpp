@@ -170,6 +170,7 @@
 #endif
 
 #include "zip/juce_zlib.h"
+#include "detail/juce_FunctionPointerDestructor.h"
 #include "network/juce_NamedPipe.cpp"
 #include "network/juce_Socket.cpp"
 #include "network/juce_IPAddress.cpp"
