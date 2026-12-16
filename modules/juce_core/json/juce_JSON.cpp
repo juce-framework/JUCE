@@ -264,8 +264,20 @@ struct JSONParser
     {
         auto originalPos = currentLocation;
 
-        int64 intValue = readChar() - '0';
-        jassert (intValue >= 0 && intValue < 10);
+        // The magnitude of the lowest int64 is one greater than that of the highest
+        const auto maxMagnitude = (uint64) std::numeric_limits<int64>::max() + (isNegative ? 1 : 0);
+
+        auto magnitude = (uint64) (readChar() - '0');
+        jassert (magnitude < 10);
+
+        auto fitsInInt64 = true;
+
+        const auto parseAsDouble = [&]
+        {
+            currentLocation = originalPos;
+            const auto asDouble = CharacterFunctions::readDoubleValue (currentLocation);
+            return var (isNegative ? -asDouble : asDouble);
+        };
 
         for (;;)
         {
@@ -275,16 +287,19 @@ struct JSONParser
 
             if (isPositiveAndBelow (digit, 10))
             {
-                intValue = intValue * 10 + digit;
+                const auto unsignedDigit = (uint64) digit;
+
+                // After an overflow, keep going in order to check the syntax of the whole number
+                fitsInInt64 = fitsInInt64 && magnitude <= (maxMagnitude - unsignedDigit) / 10;
+
+                if (fitsInInt64)
+                    magnitude = magnitude * 10 + unsignedDigit;
+
                 continue;
             }
 
             if (c == 'e' || c == 'E' || c == '.')
-            {
-                currentLocation = originalPos;
-                auto asDouble = CharacterFunctions::readDoubleValue (currentLocation);
-                return var (isNegative ? -asDouble : asDouble);
-            }
+                return parseAsDouble();
 
             if (CharacterFunctions::isWhitespace (c)
                  || c == ',' || c == '}' || c == ']' || c == 0)
@@ -296,10 +311,14 @@ struct JSONParser
             throwError ("Syntax error in number", lastPos);
         }
 
-        auto correctedValue = isNegative ? -intValue : intValue;
+        if (! fitsInInt64)
+            return parseAsDouble();
 
-        return (intValue >> 31) != 0 ? var (correctedValue)
-                                     : var ((int) correctedValue);
+        // Negating the unsigned value is well-defined even for the magnitude of the lowest int64
+        const auto correctedValue = (int64) (isNegative ? (uint64) 0 - magnitude : magnitude);
+
+        return (magnitude >> 31) != 0 ? var (correctedValue)
+                                      : var ((int) correctedValue);
     }
 
     var parseObject()
@@ -924,6 +943,80 @@ public:
                 expectEquals (countNestedContainers (parsed), maxDepth);
             }
         }
+
+        const auto expectParses = [&] (const String& text, const var& expected)
+        {
+            const auto parsedInArray = JSON::parse ("[" + text + "]")[0];
+            expect (parsedInArray.equalsWithSameType (expected), text + " -> " + parsedInArray.toString());
+
+            const auto parsedAlone = JSON::fromString (text);
+            expect (parsedAlone.equalsWithSameType (expected), text + " -> " + parsedAlone.toString());
+        };
+
+        constexpr auto int64Max = std::numeric_limits<int64>::max();
+        constexpr auto int64Min = std::numeric_limits<int64>::min();
+
+        testCase ("Integers that fit in an int64 are parsed exactly", [&]
+        {
+            expectParses ("0", 0);
+            expectParses ("2147483647", 2147483647);
+            expectParses ("-2147483647", -2147483647);
+            expectParses ("2147483648", (int64) 2147483648);
+            expectParses ("-2147483649", -(int64) 2147483649);
+            expectParses ("9223372036854775799", int64Max - 8);
+            expectParses ("9223372036854775807", int64Max);
+            expectParses ("-9223372036854775807", -int64Max);
+            expectParses ("-9223372036854775808", int64Min);
+        });
+
+        testCase ("Integers that don't fit in an int64 are parsed as doubles", [&]
+        {
+            expectParses ("9223372036854775808", 9223372036854775808.0);
+            expectParses ("-9223372036854775809", -9223372036854775809.0);
+            expectParses ("9223372036854775810", 9223372036854775810.0);
+            expectParses ("18446744073709551615", 18446744073709551615.0);
+            expectParses ("18446744073709551616", 18446744073709551616.0);
+            expectParses ("123456789012345678901234567890", 123456789012345678901234567890.0);
+            expectParses ("-123456789012345678901234567890", -123456789012345678901234567890.0);
+        });
+
+        testCase ("Integers that don't fit in a double are parsed as infinity", [&]
+        {
+            // Two vars that hold the same infinity don't compare equal, so compare the doubles
+            const auto expectParsesAsDouble = [&] (const String& text, double expected)
+            {
+                for (const auto& parsed : { JSON::parse ("[" + text + "]")[0], JSON::fromString (text) })
+                    expect (parsed.isDouble() && exactlyEqual ((double) parsed, expected));
+            };
+
+            const auto digits = String::repeatedString ("9", 400);
+            expectParsesAsDouble (digits, std::numeric_limits<double>::infinity());
+            expectParsesAsDouble ("-" + digits, -std::numeric_limits<double>::infinity());
+        });
+
+        testCase ("Numbers with a fraction or exponent may have an integer part that doesn't fit in an int64", [&]
+        {
+            expectParses ("9223372036854775808.5", 9223372036854775808.5);
+            expectParses ("-123456789012345678901234567890e-10", -123456789012345678901234567890e-10);
+        });
+
+        testCase ("Parsing continues after an integer that doesn't fit in an int64", [&]
+        {
+            const auto parsed = JSON::parse ("{ \"a\": 9223372036854775808 , \"b\": [18446744073709551616,1] }");
+            expect (parsed["a"].equalsWithSameType (9223372036854775808.0));
+            expect (parsed["b"][0].equalsWithSameType (18446744073709551616.0));
+            expect (parsed["b"][1].equalsWithSameType (1));
+        });
+
+        testCase ("Malformed integers that don't fit in an int64 are rejected", [&]
+        {
+            for (const auto* text : { "9223372036854775808x", "-9223372036854775809x", "123456789012345678901234567890-1" })
+            {
+                var parsed;
+                expect (JSON::parse ("[" + String (text) + "]", parsed).failed());
+                expect (JSON::fromString (text).isVoid());
+            }
+        });
     }
 };
 
