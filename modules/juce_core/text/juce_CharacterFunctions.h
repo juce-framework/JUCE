@@ -322,7 +322,8 @@ public:
                 break;
         }
 
-        return isNeg ? - (IntType) v : (IntType) v;
+        // Negating the unsigned value is well-defined even for the magnitude of the lowest IntType
+        return (IntType) (isNeg ? (UIntType) 0 - v : v);
     }
 
     /** Parses a character string, to read a hexadecimal value. */
