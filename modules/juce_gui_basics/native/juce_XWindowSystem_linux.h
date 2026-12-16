@@ -319,6 +319,7 @@ private:
     void updateModifierMappings() const;
 
     long getUserTime (::Window) const;
+    void activateWindow (::Window, ::Time) const;
     bool isHidden (Window) const;
     bool isIconic (Window) const;
 

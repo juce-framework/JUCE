@@ -2241,6 +2241,12 @@ void XWindowSystem::setMinimised (::Window windowH, bool shouldBeMinimised) cons
         XWindowSystemUtilities::ScopedXLock xLock;
         X11Symbols::getInstance()->xSendEvent (display, root, false, SubstructureRedirectMask | SubstructureNotifyMask, (XEvent*) &clientMsg);
     }
+    else
+    {
+        // The window manager may ignore a request with the time of this window's last input if
+        // another window has been used since.
+        activateWindow (windowH, CurrentTime);
+    }
 }
 
 bool XWindowSystem::isMinimised (::Window w) const
@@ -2269,6 +2275,11 @@ void XWindowSystem::setMaximised (::Window windowH, bool shouldBeMaximised) cons
 
 void XWindowSystem::toFront (::Window windowH, bool) const
 {
+    activateWindow (windowH, (::Time) getUserTime (windowH));
+}
+
+void XWindowSystem::activateWindow (::Window windowH, ::Time time) const
+{
     jassert (windowH != 0);
 
     XWindowSystemUtilities::ScopedXLock xLock;
@@ -2280,7 +2291,7 @@ void XWindowSystem::toFront (::Window windowH, bool) const
     ev.xclient.window = windowH;
     ev.xclient.format = 32;
     ev.xclient.data.l[0] = 2;
-    ev.xclient.data.l[1] = getUserTime (windowH);
+    ev.xclient.data.l[1] = (long) time;
     ev.xclient.data.l[2] = 0;
     ev.xclient.data.l[3] = 0;
     ev.xclient.data.l[4] = 0;
