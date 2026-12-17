@@ -227,6 +227,7 @@ bool X11Symbols::loadAllSymbols()
                  makeSymbolBinding (xiFreeDeviceInfo,            "XIFreeDeviceInfo"),
                  makeSymbolBinding (xiSelectEvents,              "XISelectEvents"),
                  makeSymbolBinding (xiGetClientPointer,          "XIGetClientPointer"),
+                 makeSymbolBinding (xiGetProperty,               "XIGetProperty"),
                  makeSymbolBinding (xiGrabDevice,                "XIGrabDevice"),
                  makeSymbolBinding (xiUngrabDevice,              "XIUngrabDevice"));
    #endif

@@ -781,6 +781,209 @@ enum
 
          return deviceId;
      }
+
+     // Whether each device is a touchpad, by device ID
+     static std::map<int, bool> touchpads;
+
+     static void registerForDeviceChanges (::Display* display, ::Window root)
+     {
+         if (! setupXI2 (display))
+             return;
+
+         touchpads.clear();
+
+         unsigned char maskData[XIMaskLen (XI_LASTEVENT)] = {};
+         XISetMask (maskData, XI_HierarchyChanged);
+         XISetMask (maskData, XI_DeviceChanged);
+
+         XIEventMask eventMask;
+         eventMask.deviceid = XIAllDevices;
+         eventMask.mask_len = sizeof (maskData);
+         eventMask.mask = maskData;
+
+         X11Symbols::getInstance()->xiSelectEvents (display, root, &eventMask, 1);
+     }
+
+     struct ScrollAxis
+     {
+         int device, valuator;
+         bool isVertical, isTouchpad;
+         double increment, position;
+     };
+
+     // Positive steps are up and to the left, as in MouseWheelDetails
+     struct ScrollSteps
+     {
+         double x, y;
+         bool isSmooth;
+     };
+
+     /*  Finds the distance scrolled from the valuators of motion events.
+
+         A valuator holds a running total, which also changes while the pointer is over the windows of
+         other clients, so the totals have to be read again whenever the pointer enters a window.
+     */
+     class ScrollTracker
+     {
+     public:
+         void setAxes (std::vector<ScrollAxis> axesIn, unsigned long serialIn)
+         {
+             axes = std::move (axesIn);
+             serial = serialIn;
+         }
+
+         std::optional<ScrollSteps> getSteps (const XIDeviceEvent& event)
+         {
+             // The totals already include any event that the server sent before they were read
+             if (event.serial < serial)
+             {
+                 lastCounted.reset();
+                 return {};
+             }
+
+             ScrollSteps result{};
+             const auto* value = event.valuators.values;
+
+             for (auto i = 0; i < event.valuators.mask_len * 8; ++i)
+             {
+                 if (! XIMaskIsSet (event.valuators.mask, i))
+                     continue;
+
+                 const auto position = *value++;
+                 const auto axis = std::find_if (axes.begin(), axes.end(), [&] (const auto& a)
+                 {
+                     return a.device == event.sourceid && a.valuator == i;
+                 });
+
+                 if (axis == axes.end())
+                     continue;
+
+                 const auto steps = (std::exchange (axis->position, position) - position) / axis->increment;
+                 (axis->isVertical ? result.y : result.x) += steps;
+
+                 // Xwayland doesn't identify touchpads, so parts of a step are also treated as smooth
+                 result.isSmooth |= axis->isTouchpad || ! approximatelyEqual (steps, std::round (steps), absoluteTolerance (0.001));
+             }
+
+             if (exactlyEqual (result.x, 0.0) && exactlyEqual (result.y, 0.0))
+                 return {};
+
+             lastCounted = std::pair (event.sourceid, event.time);
+             return result;
+         }
+
+         /*  The server also presses a button for each whole step that a valuator reports. The button
+             has the same time as the motion event, but it isn't always flagged as emulated.
+         */
+         bool isRedundantButton (const XIDeviceEvent& event) const
+         {
+             return 4 <= event.detail && event.detail <= 7
+                    && lastCounted == std::pair (event.sourceid, event.time);
+         }
+
+     private:
+         std::vector<ScrollAxis> axes;
+         unsigned long serial = 0;
+         std::optional<std::pair<int, ::Time>> lastCounted;
+     };
+
+     static ScrollTracker scrollTracker;
+
+     static bool isTouchpad (::Display* display, int device)
+     {
+         // libinput adds this property to touchpads
+         const auto property = XWindowSystemUtilities::Atoms::getIfExists (display, "libinput Tapping Enabled");
+
+         if (property == None)
+             return false;
+
+         // The device may have been removed since it was listed, and Xlib's default handler
+         // would end the process
+         const auto oldHandler = X11Symbols::getInstance()->xSetErrorHandler ([] (::Display*, XErrorEvent*) { return 0; });
+         const ScopeGuard restoreHandler { [&] { X11Symbols::getInstance()->xSetErrorHandler (oldHandler); } };
+
+         Atom type = None;
+         int format = 0;
+         unsigned long numItems = 0, bytesLeft = 0;
+         unsigned char* data = nullptr;
+
+         const auto status = X11Symbols::getInstance()->xiGetProperty (display, device, property, 0, 1, False, XA_INTEGER,
+                                                                       &type, &format, &numItems, &bytesLeft, &data);
+         const auto scope = makeXFreePtr (data);
+
+         return status == Success && type == XA_INTEGER && numItems != 0;
+     }
+
+     static void updateScrollAxes (::Display* display)
+     {
+         if (! setupXI2 (display))
+             return;
+
+         XWindowSystemUtilities::ScopedXLock xLock;
+
+         const auto serial = X11Symbols::getInstance()->xNextRequest (display);
+
+         int numDevices = 0;
+         const auto devices = makeDeletedPtr (X11Symbols::getInstance()->xiQueryDevice (display, XIAllDevices, &numDevices),
+                                              [] (XIDeviceInfo* info) { X11Symbols::getInstance()->xiFreeDeviceInfo (info); });
+
+         if (devices == nullptr)
+             return;
+
+         // The server applies the button mapping to the buttons that it presses for scrolling, but not
+         // to the valuators
+         unsigned char mapping[] { 1, 2, 3, 4, 5, 6, 7 };
+         X11Symbols::getInstance()->xGetPointerMapping (display, mapping, (int) std::size (mapping));
+
+         std::vector<ScrollAxis> axes;
+
+         for (const auto& device : Span { devices.get(), (size_t) numDevices })
+         {
+             if (device.use != XISlavePointer)
+                 continue;
+
+             const auto [touchpad, isNewDevice] = touchpads.try_emplace (device.deviceid);
+
+             if (isNewDevice)
+                 touchpad->second = isTouchpad (display, device.deviceid);
+
+             const Span classes { device.classes, (size_t) device.num_classes };
+
+             for (const auto* scrollClass : classes)
+             {
+                 if (scrollClass->type != XIScrollClass)
+                     continue;
+
+                 const auto& scroll = *reinterpret_cast<const XIScrollClassInfo*> (scrollClass);
+
+                 const auto valuator = std::find_if (classes.begin(), classes.end(), [&] (const auto* c)
+                 {
+                     return c->type == XIValuatorClass && reinterpret_cast<const XIValuatorClassInfo*> (c)->number == scroll.number;
+                 });
+
+                 if (valuator == classes.end() || exactlyEqual (scroll.increment, 0.0))
+                     continue;
+
+                 const auto isVertical = scroll.scroll_type == XIScrollTypeVertical;
+                 const auto firstButton = isVertical ? 4 : 6;
+                 const std::pair<int, int> buttons { mapping[firstButton - 1], mapping[firstButton] };
+                 const auto isReversed = buttons == std::pair (firstButton + 1, firstButton);
+
+                 // A valuator can't follow any other mapping, so the buttons are used instead
+                 if (! isReversed && buttons != std::pair (firstButton, firstButton + 1))
+                     continue;
+
+                 axes.push_back ({ device.deviceid,
+                                   scroll.number,
+                                   isVertical,
+                                   touchpad->second,
+                                   isReversed ? -scroll.increment : scroll.increment,
+                                   reinterpret_cast<const XIValuatorClassInfo*> (*valuator)->value });
+             }
+         }
+
+         scrollTracker.setAxes (std::move (axes), serial);
+     }
  }
 #endif
 
@@ -3711,6 +3914,10 @@ bool XWindowSystem::initialiseXDisplay()
     auto root = X11Symbols::getInstance()->xRootWindow (display, screen);
     X11Symbols::getInstance()->xSelectInput (display, root, SubstructureNotifyMask | PropertyChangeMask);
 
+   #if JUCE_USE_XINPUT
+    XInputHelpers::registerForDeviceChanges (display, root);
+   #endif
+
     // We're only interested in client messages for this window, which are always sent
     XSetWindowAttributes swa;
     swa.event_mask = NoEventMask;
@@ -4005,13 +4212,15 @@ void XWindowSystem::handleKeyReleaseEvent (X11ComponentPeer* peer, const XKeyEve
     }
 }
 
-void XWindowSystem::handleWheelEvent (X11ComponentPeer* peer, int64 eventTime, Point<float> logicalMousePos, float deltaX, float deltaY) const
+void XWindowSystem::handleWheelEvent (X11ComponentPeer* peer, int64 eventTime, Point<float> logicalMousePos, float stepsX, float stepsY, bool isSmooth) const
 {
+    constexpr auto wheelStep = 50.0f / 256.0f;
+
     MouseWheelDetails wheel;
-    wheel.deltaX = deltaX;
-    wheel.deltaY = deltaY;
+    wheel.deltaX = stepsX * wheelStep;
+    wheel.deltaY = stepsY * wheelStep;
     wheel.isReversed = false;
-    wheel.isSmooth = false;
+    wheel.isSmooth = isSmooth;
     wheel.isInertial = false;
 
     peer->handleMouseWheel (MouseInputSource::InputSourceType::mouse, logicalMousePos, eventTime, wheel);
@@ -4036,14 +4245,13 @@ void XWindowSystem::handleButtonPressEvent (X11ComponentPeer* peer, int state, i
     {
         const auto eventTime = getEventTime (time);
         const auto eventPos = getLogicalMousePos (pt, *peer);
-        constexpr auto wheelStep = 50.0f / 256.0f;
 
         switch (pointerMap[mapIndex])
         {
-            case Keys::WheelUp:         handleWheelEvent (peer, eventTime, eventPos, 0.0f,  wheelStep); break;
-            case Keys::WheelDown:       handleWheelEvent (peer, eventTime, eventPos, 0.0f, -wheelStep); break;
-            case Keys::WheelLeft:       handleWheelEvent (peer, eventTime, eventPos,  wheelStep, 0.0f); break;
-            case Keys::WheelRight:      handleWheelEvent (peer, eventTime, eventPos, -wheelStep, 0.0f); break;
+            case Keys::WheelUp:         handleWheelEvent (peer, eventTime, eventPos,  0.0f,  1.0f, false); break;
+            case Keys::WheelDown:       handleWheelEvent (peer, eventTime, eventPos,  0.0f, -1.0f, false); break;
+            case Keys::WheelLeft:       handleWheelEvent (peer, eventTime, eventPos,  1.0f,  0.0f, false); break;
+            case Keys::WheelRight:      handleWheelEvent (peer, eventTime, eventPos, -1.0f,  0.0f, false); break;
             case Keys::LeftButton:      handleButtonPressEvent (peer, eventTime, eventPos, ModifierKeys::leftButtonModifier); break;
             case Keys::RightButton:     handleButtonPressEvent (peer, eventTime, eventPos, ModifierKeys::rightButtonModifier); break;
             case Keys::MiddleButton:    handleButtonPressEvent (peer, eventTime, eventPos, ModifierKeys::middleButtonModifier); break;
@@ -4124,6 +4332,10 @@ void XWindowSystem::handleEnterNotifyEvent (X11ComponentPeer* peer, const XEnter
 {
     LinuxInputState::get().pointerEntered (LinuxInputBackend::x11);
     peer->containsPointer = true;
+
+   #if JUCE_USE_XINPUT
+    XInputHelpers::updateScrollAxes (display);
+   #endif
 
     if (peer->getParentWindow() != 0)
         peer->updateWindowBounds();
@@ -4431,6 +4643,12 @@ void XWindowSystem::handleXIDeviceEvent (X11ComponentPeer* peer, int eventType, 
 {
     const Point eventPos { deviceEvent.event_x, deviceEvent.event_y };
 
+    if ((eventType == XI_ButtonPress || eventType == XI_ButtonRelease)
+        && XInputHelpers::scrollTracker.isRedundantButton (deviceEvent))
+    {
+        return;
+    }
+
     switch (eventType)
     {
         case XI_ButtonPress:
@@ -4453,10 +4671,22 @@ void XWindowSystem::handleXIDeviceEvent (X11ComponentPeer* peer, int eventType, 
         }
         case XI_Motion:
         {
+            // Handling the motion may dispatch later events, so the steps are read first
+            const auto steps = XInputHelpers::scrollTracker.getSteps (deviceEvent);
+
             handleMotionNotifyEvent (peer,
                                      deviceEvent.mods.effective,
                                      deviceEvent.time,
                                      eventPos);
+
+            if (steps.has_value() && ComponentPeer::isValidPeer (peer))
+                handleWheelEvent (peer,
+                                  getEventTime (deviceEvent.time),
+                                  getLogicalMousePos (eventPos, *peer),
+                                  (float) steps->x,
+                                  (float) steps->y,
+                                  steps->isSmooth);
+
             return;
         }
     }
@@ -4598,6 +4828,18 @@ void XWindowSystem::windowMessageReceive (XEvent& event)
                             // too. The core events for the same crossings are the ones handled.
                             break;
 
+                        case XI_HierarchyChanged:
+                            XInputHelpers::touchpads.clear();
+                            XInputHelpers::updateScrollAxes (display);
+                            break;
+
+                        case XI_DeviceChanged:
+                            // A switch to another device doesn't change the axes of either device
+                            if (((const XIDeviceChangedEvent*) event.xcookie.data)->reason == XIDeviceChange)
+                                XInputHelpers::updateScrollAxes (display);
+
+                            break;
+
                         case XI_ButtonPress:
                         case XI_ButtonRelease:
                         case XI_Motion:
@@ -4684,5 +4926,144 @@ Image createSnapshotOfNativeWindow (void* window)
                                                                                   ZPixmap) } };
     return image.rescaled ((int) ((double) ww / scale), (int) ((double) wh / scale));
 }
+
+//==============================================================================
+#if JUCE_UNIT_TESTS && JUCE_USE_XINPUT
+
+class XInputScrollTrackerTests final : public UnitTest
+{
+public:
+    static constexpr auto serial = 100ul;
+
+    XInputScrollTrackerTests()
+        : UnitTest ("XInputScrollTracker", UnitTestCategories::gui) {}
+
+    void runTest() override
+    {
+        constexpr auto mouse = 10, touchpad = 11, reversed = 12, unknown = 13;
+        constexpr auto horizontal = 2, vertical = 3, tilt = 4;
+
+        const auto makeTracker = [&]
+        {
+            XInputHelpers::ScrollTracker tracker;
+            tracker.setAxes ({ { mouse,    horizontal, false, false,  120.0, 1200.0 },
+                               { mouse,    vertical,   true,  false,  120.0, 2400.0 },
+                               { mouse,    tilt,       false, false,  120.0, 0.0 },
+                               { touchpad, vertical,   true,  true,   15.0,  0.0 },
+                               { reversed, vertical,   true,  false, -1.0,   0.0 } },
+                             serial);
+            return tracker;
+        };
+
+        const auto getSteps = [] (auto& tracker, int device, std::map<int, double> valuators, unsigned long eventSerial = serial, ::Time time = 0)
+        {
+            unsigned char mask[1]{};
+            std::vector<double> values;
+
+            for (const auto& [valuator, value] : valuators)
+            {
+                XISetMask (mask, valuator);
+                values.push_back (value);
+            }
+
+            XIDeviceEvent event{};
+            event.serial = eventSerial;
+            event.time = time;
+            event.sourceid = device;
+            event.valuators = { (int) std::size (mask), mask, values.data() };
+            return tracker.getSteps (event);
+        };
+
+        const auto expectSteps = [&] (const std::optional<XInputHelpers::ScrollSteps>& steps, double x, double y, bool isSmooth)
+        {
+            expect (steps.has_value());
+
+            if (! steps.has_value())
+                return;
+
+            expectWithinAbsoluteError (steps->x, x, 1.0e-6);
+            expectWithinAbsoluteError (steps->y, y, 1.0e-6);
+            expect (steps->isSmooth == isSmooth);
+        };
+
+        testCase ("Whole steps are positive upwards and to the left", [&]
+        {
+            auto tracker = makeTracker();
+            expectSteps (getSteps (tracker, mouse, { { vertical, 2520.0 } }), 0.0, -1.0, false);
+            expectSteps (getSteps (tracker, mouse, { { vertical, 2280.0 } }), 0.0, 2.0, false);
+            expectSteps (getSteps (tracker, mouse, { { horizontal, 1320.0 } }), -1.0, 0.0, false);
+        });
+
+        testCase ("Valuators with the same orientation are added together", [&]
+        {
+            auto tracker = makeTracker();
+            expectSteps (getSteps (tracker, mouse, { { horizontal, 1320.0 }, { tilt, 240.0 } }), -3.0, 0.0, false);
+        });
+
+        testCase ("The position of the pointer is skipped when reading the scroll valuators", [&]
+        {
+            auto tracker = makeTracker();
+            expectSteps (getSteps (tracker, mouse, { { 0, 50.0 }, { 1, 60.0 }, { horizontal, 1080.0 }, { vertical, 2640.0 } }), 1.0, -2.0, false);
+            expect (! getSteps (tracker, mouse, { { 0, 51.0 }, { 1, 61.0 } }).has_value());
+        });
+
+        testCase ("Parts of a step and touchpads are smooth", [&]
+        {
+            auto tracker = makeTracker();
+            expectSteps (getSteps (tracker, mouse, { { vertical, 2430.0 } }), 0.0, -0.25, true);
+            expectSteps (getSteps (tracker, touchpad, { { vertical, 15.0 } }), 0.0, -1.0, true);
+        });
+
+        testCase ("A negative increment reverses the direction", [&]
+        {
+            auto tracker = makeTracker();
+            expectSteps (getSteps (tracker, reversed, { { vertical, 1.0 } }), 0.0, 1.0, false);
+        });
+
+        testCase ("Events from before the totals were read and from other devices are ignored", [&]
+        {
+            auto tracker = makeTracker();
+            expect (! getSteps (tracker, mouse, { { vertical, 2280.0 } }, serial - 1).has_value());
+            expect (! getSteps (tracker, unknown, { { vertical, 2280.0 } }).has_value());
+            expectSteps (getSteps (tracker, mouse, { { vertical, 2520.0 } }), 0.0, -1.0, false);
+        });
+
+        testCase ("Only the buttons that belong to a counted event are redundant", [&]
+        {
+            auto tracker = makeTracker();
+
+            const auto isRedundant = [&] (int device, ::Time time, int button = 4)
+            {
+                XIDeviceEvent event{};
+                event.time = time;
+                event.sourceid = device;
+                event.detail = button;
+                return tracker.isRedundantButton (event);
+            };
+
+            expect (! isRedundant (mouse, 0));
+
+            getSteps (tracker, mouse, { { vertical, 2280.0 } }, serial - 1, 1);
+            expect (! isRedundant (mouse, 1));
+
+            getSteps (tracker, mouse, { { vertical, 2520.0 } }, serial, 2);
+            expect (isRedundant (mouse, 2));
+            expect (! isRedundant (mouse, 2, 1));
+            expect (! isRedundant (mouse, 3));
+            expect (! isRedundant (touchpad, 2));
+
+            tracker.setAxes ({}, serial + 1);
+            expect (isRedundant (mouse, 2));
+
+            // Another step can arrive within the same millisecond
+            getSteps (tracker, mouse, { { vertical, 2640.0 } }, serial, 2);
+            expect (! isRedundant (mouse, 2));
+        });
+    }
+};
+
+static XInputScrollTrackerTests xInputScrollTrackerTests;
+
+#endif
 
 } // namespace juce

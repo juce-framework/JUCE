@@ -579,6 +579,11 @@ public:
                                          (::Display*, ::Window, int*),
                                          Bool)
 
+    JUCE_GENERATE_FUNCTION_WITH_DEFAULT_RESULT (XIGetProperty, xiGetProperty,
+                                                (::Display*, int, Atom, long, long, Bool, Atom, Atom*, int*, unsigned long*, unsigned long*, unsigned char**),
+                                                Status,
+                                                BadRequest)
+
     JUCE_GENERATE_FUNCTION_WITH_DEFAULT_RESULT (XIGrabDevice, xiGrabDevice,
                                                 (::Display*, int, ::Window, ::Time, Cursor, int, int, Bool, XIEventMask*),
                                                 Status,

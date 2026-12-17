@@ -330,7 +330,7 @@ private:
     //==============================================================================
     void handleKeyPressEvent        (X11ComponentPeer*, XKeyEvent&) const;
     void handleKeyReleaseEvent      (X11ComponentPeer*, const XKeyEvent&) const;
-    void handleWheelEvent           (X11ComponentPeer*, int64, Point<float>, float deltaX, float deltaY) const;
+    void handleWheelEvent           (X11ComponentPeer*, int64, Point<float>, float stepsX, float stepsY, bool isSmooth) const;
     void handleButtonPressEvent     (X11ComponentPeer*, int64, Point<float>, int) const;
     void handleButtonPressEvent     (X11ComponentPeer*, int, int, ::Time, Point<double>) const;
     void handleButtonPressEvent     (X11ComponentPeer*, const XButtonPressedEvent&) const;
