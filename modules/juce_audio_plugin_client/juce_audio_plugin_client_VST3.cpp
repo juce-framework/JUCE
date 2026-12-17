@@ -2421,7 +2421,13 @@ private:
 
                 if (pluginEditor != nullptr)
                 {
-                    const auto editorArea = pluginEditor->getLocalArea (this, Rectangle { w, h });
+                    const Rectangle newSize { w, h };
+
+                    // Converting to the coordinates of a transformed editor rounds the size up, so an
+                    // editor that already has this size would grow
+                    const auto editorArea = newSize == getSizeToContainChild().withZeroOrigin()
+                                          ? pluginEditor->getLocalBounds()
+                                          : pluginEditor->getLocalArea (this, newSize);
                     pluginEditor->setBoundsConstrained (editorArea.withZeroOrigin());
                 }
             }
