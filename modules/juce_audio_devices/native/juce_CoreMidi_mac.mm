@@ -2224,7 +2224,12 @@ struct CoreMidiHelpers
         ~VirtualEndpointImplNative() override
         {
             auto* endpoint = src->getEndpoint();
-            JUCE_CHECK_ERROR ([endpoint setEnabled: false error: nil]);
+
+            NSError* error = nullptr;
+
+            if (! [endpoint setEnabled: false error: &error])
+                logNSError (error, __LINE__);
+
             src->getKnownEndpoints()->removeVirtualEndpoint (getId());
         }
 
