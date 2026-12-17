@@ -2104,32 +2104,7 @@ std::optional<unsigned long> XWindowSystem::setBounds (::Window windowH, Rectang
     if (auto* peer = getPeerFor (windowH))
     {
         if (peer->isFullScreen() && ! isFullScreen)
-        {
-            // When transitioning back from fullscreen, we might need to remove
-            // the FULLSCREEN window property
-            Atom fs = XWindowSystemUtilities::Atoms::getIfExists (display, "_NET_WM_STATE_FULLSCREEN");
-
-            if (fs != None)
-            {
-                auto root = X11Symbols::getInstance()->xRootWindow (display, X11Symbols::getInstance()->xDefaultScreen (display));
-
-                XClientMessageEvent clientMsg;
-                clientMsg.display = display;
-                clientMsg.window = windowH;
-                clientMsg.type = ClientMessage;
-                clientMsg.format = 32;
-                clientMsg.message_type = atoms.windowState;
-                clientMsg.data.l[0] = 0;  // Remove
-                clientMsg.data.l[1] = (long) fs;
-                clientMsg.data.l[2] = 0;
-                clientMsg.data.l[3] = 1;  // Normal Source
-
-                XWindowSystemUtilities::ScopedXLock xLock;
-                X11Symbols::getInstance()->xSendEvent (display, root, false,
-                                                       SubstructureRedirectMask | SubstructureNotifyMask,
-                                                       (XEvent*) &clientMsg);
-            }
-        }
+            removeFullScreenState (windowH);
 
         updateSizeHints (windowH, *peer, newBounds);
 
@@ -2459,23 +2434,38 @@ bool XWindowSystem::isMinimised (::Window w) const
     return isHidden (w);
 }
 
-void XWindowSystem::setMaximised (::Window windowH, bool shouldBeMaximised) const
+static void sendWindowStateRequest (::Display* display, ::Window windowH, bool shouldAdd, Atom firstState, Atom secondState = None)
 {
     const auto root = X11Symbols::getInstance()->xRootWindow (display, X11Symbols::getInstance()->xDefaultScreen (display));
 
-    XEvent ev;
+    XEvent ev{};
+    ev.xclient.type = ClientMessage;
     ev.xclient.window = windowH;
-    ev.xclient.type   = ClientMessage;
-    ev.xclient.format = 32;
     ev.xclient.message_type = XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE");
-    ev.xclient.data.l[0] = shouldBeMaximised;
-    ev.xclient.data.l[1] = (long) XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_HORZ");
-    ev.xclient.data.l[2] = (long) XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_VERT");
-    ev.xclient.data.l[3] = 1;
-    ev.xclient.data.l[4] = 0;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = shouldAdd;
+    ev.xclient.data.l[1] = (long) firstState;
+    ev.xclient.data.l[2] = (long) secondState;
+    ev.xclient.data.l[3] = 1; // Normal source
 
     XWindowSystemUtilities::ScopedXLock xLock;
     X11Symbols::getInstance()->xSendEvent (display, root, false, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+}
+
+void XWindowSystem::setMaximised (::Window windowH, bool shouldBeMaximised) const
+{
+    sendWindowStateRequest (display,
+                            windowH,
+                            shouldBeMaximised,
+                            XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_HORZ"),
+                            XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_VERT"));
+}
+
+void XWindowSystem::removeFullScreenState (::Window windowH) const
+{
+    // The window manager may have set this state itself, for a window that covers a display
+    if (const auto fullScreen = XWindowSystemUtilities::Atoms::getIfExists (display, "_NET_WM_STATE_FULLSCREEN"); fullScreen != None)
+        sendWindowStateRequest (display, windowH, false, fullScreen);
 }
 
 void XWindowSystem::toFront (::Window windowH, bool) const
