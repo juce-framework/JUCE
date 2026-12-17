@@ -863,11 +863,20 @@ JUCE_API void JUCE_CALLTYPE Process::makeForegroundProcess()  {}
 JUCE_API void JUCE_CALLTYPE Process::hide()                   {}
 
 //==============================================================================
+static void setBoundsKeepingFullScreenState (Component& comp, Rectangle<int> bounds)
+{
+    // If the state is cleared, even briefly, the window's bounds from before it was full screen are lost
+    if (auto* peer = comp.getPeer(); peer != nullptr && peer->isFullScreen())
+        peer->setBounds (detail::ScalingHelpers::scaledScreenPosToUnscaled (comp, bounds), true);
+    else
+        comp.setBounds (bounds);
+}
+
 void Desktop::setKioskComponent (Component* comp, bool enableOrDisable, bool)
 {
     if (enableOrDisable)
     {
-        comp->setBounds (getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
+        setBoundsKeepingFullScreenState (*comp, getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
         return;
     }
 
@@ -878,6 +887,8 @@ void Desktop::setKioskComponent (Component* comp, bool enableOrDisable, bool)
         if (! (peer->isFullScreen() && comp->getBounds() == kioskComponentOriginalBounds))
             XWindowSystem::getInstance()->removeFullScreenState ((::Window) peer->getNativeHandle());
     }
+
+    setBoundsKeepingFullScreenState (*comp, kioskComponentOriginalBounds);
 }
 
 void Displays::findDisplays (const Desktop& desktop)
