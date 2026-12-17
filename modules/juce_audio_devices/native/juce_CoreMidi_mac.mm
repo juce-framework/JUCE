@@ -431,21 +431,21 @@ struct CoreMidiHelpers
     private:
         EndpointInfo() = default;
         EndpointInfo (ump::Endpoint ep,
-                      MIDIEndpointRef s,
+                      MIDIEndpointRef source,
                       Span<const String, 16> srcIds,
-                      MIDIEndpointRef d,
+                      MIDIEndpointRef destination,
                       Span<const String, 16> dstIds)
             : endpoint (ep),
               staticInfo (ump::StaticDeviceInfo{}.withName (endpoint.getName())
-                                                 .withManufacturer (findManufacturer (s != MIDIEndpointRef{} ? s : d))
+                                                 .withManufacturer (findManufacturer (source != MIDIEndpointRef{} ? source : destination))
                                                  .withTransport (getPlatformTransport())
-                                                 .withProduct (findProduct (s != MIDIEndpointRef{} ? s : d))
-                                                 .withHasSource (s != MIDIEndpointRef{})
-                                                 .withHasDestination (s != MIDIEndpointRef{})
+                                                 .withProduct (findProduct (source != MIDIEndpointRef{} ? source : destination))
+                                                 .withHasSource (source != MIDIEndpointRef{})
+                                                 .withHasDestination (destination != MIDIEndpointRef{})
                                                  .withLegacyIdentifiersSrc (srcIds)
                                                  .withLegacyIdentifiersDst (dstIds)),
-              src (s),
-              dst (d) {}
+              src (source),
+              dst (destination) {}
     };
 
     struct EndpointRemovalListener
