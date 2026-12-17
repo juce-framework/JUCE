@@ -1899,8 +1899,8 @@ double String::getDoubleValue() const noexcept      { return text.getDoubleValue
 
 int String::getTrailingIntValue() const noexcept
 {
-    int n = 0;
-    int mult = 1;
+    uint32 n = 0;
+    uint32 mult = 1;
     auto t = text.findTerminatingNull();
 
     while (text < t)
@@ -1910,16 +1910,16 @@ int String::getTrailingIntValue() const noexcept
         if (! t.isDigit())
         {
             if (*t == '-')
-                n = -n;
+                n = (uint32) 0 - n;
 
             break;
         }
 
-        n += (int) (((juce_wchar) mult) * (*t - '0'));
+        n += mult * (uint32) (*t - '0');
         mult *= 10;
     }
 
-    return n;
+    return (int) n;
 }
 
 static const char hexDigits[] = "0123456789abcdef";
@@ -2789,6 +2789,24 @@ public:
             expectEquals (("\t\r\n " + s6 + "\t\n \r").trim(), s6.trim());
             expect (String::repeatedString ("xyz", 3) == L"xyzxyzxyz");
         }
+
+        testCase ("getTrailingIntValue reads integers up to the limits of an int", [&]
+        {
+            expectEquals (String().getTrailingIntValue(), 0);
+            expectEquals (String ("12a").getTrailingIntValue(), 0);
+            expectEquals (String ("a-").getTrailingIntValue(), 0);
+            expectEquals (String ("a-0").getTrailingIntValue(), 0);
+            expectEquals (String ("5-3").getTrailingIntValue(), -3);
+            expectEquals (String ("a0000000000000012").getTrailingIntValue(), 12);
+            expectEquals (String ("a2147483647").getTrailingIntValue(), std::numeric_limits<int>::max());
+            expectEquals (String ("a-2147483647").getTrailingIntValue(), -std::numeric_limits<int>::max());
+            expectEquals (String ("a-2147483648").getTrailingIntValue(), std::numeric_limits<int>::min());
+
+            // Numbers that don't fit in an int wrap around
+            expectEquals (String ("a2147483648").getTrailingIntValue(), std::numeric_limits<int>::min());
+            expectEquals (String ("a123456789012").getTrailingIntValue(), -1097262572);
+            expectEquals (String ("a-123456789012").getTrailingIntValue(), 1097262572);
+        });
 
         testCase ("Searching for substrings containing multi-byte characters", [&]
         {
