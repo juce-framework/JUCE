@@ -454,7 +454,7 @@ std::array<std::optional<MouseWheelDetails>, 2> WaylandPointerAxisState::commitF
         if (! (accumulated.value || accumulated.discrete || accumulated.value120))
             continue;
 
-        // One detent is 120 value120 units, a discrete step, or about 15 units of
+        // One detent is 120 value120 units, a discrete step, or axisUnitsPerDetent of
         // continuous axis value. At v8+ the compositor sends value120 instead of discrete.
         const auto detents = std::invoke ([&axis = accumulated]
         {
@@ -464,7 +464,7 @@ std::array<std::optional<MouseWheelDetails>, 2> WaylandPointerAxisState::commitF
             if (axis.discrete.has_value())
                 return (float) *axis.discrete;
 
-            return *axis.value / 15.0f;
+            return *axis.value / axisUnitsPerDetent;
         });
         const auto amount = -detents * (50.0f / 256.0f);
 
@@ -3083,8 +3083,8 @@ public:
         constexpr auto vertical   = (uint32_t) WaylandProtocol::wlPointerAxisVerticalScroll;
         constexpr auto horizontal = (uint32_t) WaylandProtocol::wlPointerAxisHorizontalScroll;
 
-        // A scroll arrives as wl_pointer.axis (about 15 units per wheel detent),
-        // axis_discrete (one step per detent) or axis_value120 (120 per detent).
+        // A scroll arrives as wl_pointer.axis, axis_discrete (one step per detent) or
+        // axis_value120 (120 per detent).
         // Each detent maps to a wheel delta of 50/256, matching the X11 backend.
         constexpr auto deltaPerDetent = 50.0f / 256.0f;
 
@@ -3110,6 +3110,22 @@ public:
 
             state.bindPointer (5);
             expect (state.addAxisValue (vertical, axisValueForDetents (1.0f)) == FrameCompletion::notRequired);
+        });
+
+        testCase ("An axis value of 10 scrolls as far as one wheel detent", [&]
+        {
+            WaylandPointerAxisState state;
+            state.bindPointer (5);
+
+            expect (state.addAxisValue (vertical, 10 * 256) == FrameCompletion::notRequired);
+
+            const auto wheelDetails = state.commitFrame();
+            expect (wheelDetails[vertical].has_value());
+
+            if (! wheelDetails[vertical].has_value())
+                return;
+
+            expectEquals (wheelDetails[vertical]->deltaY, -deltaPerDetent);
         });
 
         testCase ("Both axes dispatch in one frame and repeated values accumulate", [&]
@@ -3282,13 +3298,12 @@ public:
     }
 
 private:
-    // wl_pointer axis values are 24.8 fixed point and use about 15 units per wheel detent.
+    // wl_pointer axis values are 24.8 fixed point
     static int32_t axisValueForDetents (float detents)
     {
-        constexpr auto unitsPerDetent = 15.0f;
         constexpr auto fixedPointScale = 256.0f;
 
-        return (int32_t) (detents * unitsPerDetent * fixedPointScale);
+        return (int32_t) (detents * WaylandPointerAxisState::axisUnitsPerDetent * fixedPointScale);
     }
 };
 

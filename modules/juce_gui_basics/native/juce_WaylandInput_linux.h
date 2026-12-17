@@ -210,6 +210,10 @@ public:
     // Returns events indexed by wl_pointer.axis.
     [[nodiscard]] std::array<std::optional<MouseWheelDetails>, 2> commitFrame();
 
+    // The wl_pointer.axis distance that scrolls as far as one wheel detent. Xwayland and GTK use
+    // 10, so a touchpad movement scrolls a Wayland window as far as an X11 window.
+    static constexpr auto axisUnitsPerDetent = 10.0f;
+
 private:
     struct AxisAccumulator
     {
