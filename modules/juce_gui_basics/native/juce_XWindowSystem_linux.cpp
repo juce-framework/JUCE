@@ -3984,7 +3984,8 @@ int XWindowSystem::afterXRequest (::Display* d)
     if (instance == nullptr)
         return 0;
 
-    if (0 < X11Symbols::getInstance()->xEventsQueued (d, QueuedAlready)
+    // Events that arrived just after a reply have been read too, but aren't in Xlib's queue yet
+    if (0 < X11Symbols::getInstance()->xEventsQueued (d, QueuedAfterReading)
         && ! instance->dispatchPosted.exchange (true))
     {
         const auto posted = MessageManager::callAsync ([]
