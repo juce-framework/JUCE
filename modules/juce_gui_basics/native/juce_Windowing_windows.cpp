@@ -1399,7 +1399,11 @@ public:
             if (parentToAddTo != nullptr)
                 return scaled.toNearestInt();
 
-            return scaled.withPosition (SH::convertLogicalScreenPointToPhysical (bounds.getPosition().toFloat())).toNearestInt();
+            // getBounds() rounds the logical size up, so the physical size is rounded down here to
+            // make the two conversions cancel out.
+            return scaled.withZeroOrigin()
+                         .getLargestIntegerWithin()
+                         .withPosition (SH::convertLogicalScreenPointToPhysical (bounds.getPosition().toFloat()).roundToInt());
         };
 
         const auto scaleBefore = getPlatformScaleFactor();
