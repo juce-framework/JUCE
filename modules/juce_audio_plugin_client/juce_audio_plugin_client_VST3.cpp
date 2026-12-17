@@ -2101,8 +2101,15 @@ private:
                 return kResultTrue;
            #endif
 
-            const auto rounded = owner->scaleManager.convertFromHostBounds (requestedHostSize).toNearestIntEdges();
-            component->onSize (rounded.getWidth(), rounded.getHeight());
+            // A rounded size may not convert back to the size of the editor that it came from
+            const auto isEditorSize = isRoundedEditorSize (requestedHostSize);
+            const auto editorSize = component->getSizeToContainChild();
+
+            const auto hostSize = isEditorSize ? owner->scaleManager.convertToHostBounds (editorSize.toFloat())
+                                               : requestedHostSize;
+            const auto logicalSize = isEditorSize ? editorSize
+                                                  : owner->scaleManager.convertFromHostBounds (hostSize).toNearestIntEdges();
+            component->onSize (logicalSize.getWidth(), logicalSize.getHeight());
 
            #if JUCE_MAC
             if (cubase10Workaround != nullptr)
@@ -2114,7 +2121,7 @@ private:
             {
                 if (auto* peer = component->getPeer())
                 {
-                    peer->setBounds ((Rectangle { newSize->getWidth(), newSize->getHeight() }.toFloat()
+                    peer->setBounds ((hostSize.withZeroOrigin().toFloat()
                                          / peer->getPlatformScaleFactor()).toNearestInt(),
                                      false);
                 }
@@ -2133,9 +2140,7 @@ private:
             if (size == nullptr || component == nullptr || component->pluginEditor == nullptr)
                 return kResultFalse;
 
-            const auto editorBounds = component->getSizeToContainChild();
-
-            lastReportedSize = *size = lastReportedSize.value_or (createViewRect (owner->scaleManager.convertToHostBounds (editorBounds.withZeroOrigin().toFloat())));
+            lastReportedSize = *size = lastReportedSize.value_or (createViewRect (getCurrentHostSize()));
             return kResultTrue;
         }
 
@@ -2450,7 +2455,7 @@ private:
                     if (owner.plugFrame != nullptr)
                     {
                         auto editorBounds = getSizeToContainChild();
-                        auto newSize = owner.createViewRect (owner.owner->scaleManager.convertToHostBounds (editorBounds.withZeroOrigin().toFloat()));
+                        auto newSize = owner.createViewRect (owner.getCurrentHostSize());
 
                         owner.plugFrame->resizeView (&owner, &newSize);
                         auto host = detail::PluginUtilities::getHostType();
@@ -2493,12 +2498,51 @@ private:
             }
         }
 
-       #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
-        Rectangle<int> getCurrentHostSize() const
+        /*  On Windows, Cubase and Nuendo round the size of a view down to a whole number of logical
+            pixels, so the size passed to onSize() can be smaller than the size that was requested.
+        */
+        static bool hostRoundsSizesDownToLogicalPixels()
         {
-            return owner->scaleManager.convertToHostBounds (component->getSizeToContainChild().toFloat());
+           #if JUCE_WINDOWS
+            const auto host = detail::PluginUtilities::getHostType();
+            return host.isCubase() || host.isNuendo();
+           #else
+            return false;
+           #endif
         }
 
+        Rectangle<float> getUnroundedHostSize() const
+        {
+            return owner->scaleManager.convertToUnroundedHostBounds (component->getSizeToContainChild().toFloat());
+        }
+
+        Rectangle<int> getCurrentHostSize() const
+        {
+            const auto unrounded = getUnroundedHostSize();
+
+            // Rounding down here as well would make the view a whole logical pixel smaller
+            return hostRoundsSizesDownToLogicalPixels() ? unrounded.getSmallestIntegerContainer()
+                                                        : unrounded.toNearestIntEdges();
+        }
+
+        bool isRoundedEditorSize (Rectangle<int> hostSize) const
+        {
+            if (! hostRoundsSizesDownToLogicalPixels())
+                return false;
+
+            // With a global scale factor, a whole number of the editor's logical pixels may not be a
+            // whole number of the host's
+            const auto hostScale = owner->scaleManager.getHostScale().value_or (1.0f);
+            const auto smallestLogicalSize = (getCurrentHostSize().toFloat() / hostScale).getLargestIntegerWithin();
+            const auto largestLogicalSize = (getUnroundedHostSize() / hostScale).getSmallestIntegerContainer();
+
+            const auto size = hostSize.withZeroOrigin();
+
+            return size.contains ((smallestLogicalSize.toFloat() * hostScale).getLargestIntegerWithin())
+                && (largestLogicalSize.toFloat() * hostScale).getSmallestIntegerContainer().contains (size);
+        }
+
+       #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
         struct WindowGeometry
         {
             WindowGeometry() = delete;
