@@ -549,14 +549,18 @@ public:
 
         physicalBounds = XWindowSystem::getInstance()->getWindowBounds (windowH, parentWindow);
 
-        const auto isMaximised = XWindowSystem::getInstance()->isFullScreen (windowH);
-        const auto wasMaximised = std::exchange (maximisedByWindowManager, isMaximised);
-        const auto usingNativeTitleBar = (getStyleFlags() & windowHasTitleBar) != 0;
+        // Some window managers don't report that a window is maximised while it has the full-screen state
+        if (! XWindowSystem::getInstance()->hasFullScreenState (windowH))
+        {
+            const auto isMaximised = XWindowSystem::getInstance()->isFullScreen (windowH);
+            const auto wasMaximised = std::exchange (maximisedByWindowManager, isMaximised);
+            const auto usingNativeTitleBar = (getStyleFlags() & windowHasTitleBar) != 0;
 
-        // Without a native title bar, setFullScreen only resizes the window, so the window manager
-        // doesn't report it as maximised.
-        if (usingNativeTitleBar || isMaximised != wasMaximised)
-            fullScreen = isMaximised;
+            // Without a native title bar, setFullScreen only resizes the window, so the window manager
+            // doesn't report it as maximised.
+            if (usingNativeTitleBar || isMaximised != wasMaximised)
+                fullScreen = isMaximised;
+        }
 
         updateScaleFactorFromNewBounds (physicalBounds, true);
 

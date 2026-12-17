@@ -2176,7 +2176,7 @@ std::optional<unsigned long> XWindowSystem::setBounds (::Window windowH, Rectang
     if (auto* peer = getPeerFor (windowH))
     {
         if (peer->isFullScreen() && ! isFullScreen)
-            removeFullScreenState (windowH);
+            setFullScreenState (*peer, false);
 
         updateSizeHints (windowH, *peer, newBounds);
 
@@ -2326,13 +2326,16 @@ void XWindowSystem::updateSizeHints (::Window windowH, ComponentPeer& peer, Rect
         hints->width  = physicalBounds.getWidth();
         hints->height = physicalBounds.getHeight();
 
-        if ((peer.getStyleFlags() & ComponentPeer::windowIsResizable) == 0)
+        // A window in kiosk mode has to be able to cover the display
+        const auto hasLimits = ! peer.isKioskMode();
+
+        if (hasLimits && (peer.getStyleFlags() & ComponentPeer::windowIsResizable) == 0)
         {
             hints->min_width  = hints->max_width  = physicalBounds.getWidth();
             hints->min_height = hints->max_height = physicalBounds.getHeight();
             hints->flags |= PMinSize | PMaxSize;
         }
-        else if (auto* c = peer.getConstrainer())
+        else if (auto* c = peer.getConstrainer(); hasLimits && c != nullptr)
         {
             const auto windowBorder = [&]() -> BorderSize<int>
             {
@@ -2522,6 +2525,7 @@ static void sendWindowStateRequest (::Display* display, ::Window windowH, bool s
 
     XWindowSystemUtilities::ScopedXLock xLock;
     X11Symbols::getInstance()->xSendEvent (display, root, false, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    X11Symbols::getInstance()->xFlush (display);
 }
 
 void XWindowSystem::setMaximised (::Window windowH, bool shouldBeMaximised) const
@@ -2533,11 +2537,17 @@ void XWindowSystem::setMaximised (::Window windowH, bool shouldBeMaximised) cons
                             XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_VERT"));
 }
 
-void XWindowSystem::removeFullScreenState (::Window windowH) const
+void XWindowSystem::setFullScreenState (ComponentPeer& peer, bool shouldBeFullScreen) const
 {
+    const auto windowH = (::Window) peer.getNativeHandle();
+
+    // The window manager may refuse the request if the size of the window is limited
+    if (shouldBeFullScreen)
+        updateSizeHints (windowH, peer, (peer.getBounds().toDouble() * peer.getPlatformScaleFactor()).toNearestInt());
+
     // The window manager may have set this state itself, for a window that covers a display
     if (const auto fullScreen = XWindowSystemUtilities::Atoms::getIfExists (display, "_NET_WM_STATE_FULLSCREEN"); fullScreen != None)
-        sendWindowStateRequest (display, windowH, false, fullScreen);
+        sendWindowStateRequest (display, windowH, shouldBeFullScreen, fullScreen);
 }
 
 void XWindowSystem::toFront (::Window windowH, bool) const
@@ -4483,10 +4493,10 @@ bool XWindowSystem::isIconic (Window w) const
     return false;
 }
 
-bool XWindowSystem::isHidden (Window w) const
+static bool hasWindowStates (::Display* display, ::Window w, Atom windowState, std::initializer_list<Atom> states)
 {
     XWindowSystemUtilities::ScopedXLock xLock;
-    XWindowSystemUtilities::GetXProperty prop (display, w, atoms.windowState, 0, 128, false, XA_ATOM);
+    XWindowSystemUtilities::GetXProperty prop (display, w, windowState, 0, 128, false, XA_ATOM);
 
     if (! (prop.success && prop.actualFormat == 32 && prop.actualType == XA_ATOM))
         return false;
@@ -4494,22 +4504,26 @@ bool XWindowSystem::isHidden (Window w) const
     const auto* data = unalignedPointerCast<const long*> (prop.data);
     const auto end = data + prop.numItems;
 
-    return std::find (data, end, atoms.windowStateHidden) != end;
+    return std::all_of (states.begin(), states.end(), [&] (auto state)
+    {
+        return std::find (data, end, (long) state) != end;
+    });
+}
+
+bool XWindowSystem::isHidden (Window w) const
+{
+    return hasWindowStates (display, w, atoms.windowState, { atoms.windowStateHidden });
 }
 
 bool XWindowSystem::isFullScreen (Window w) const
 {
-    XWindowSystemUtilities::ScopedXLock xLock;
-    XWindowSystemUtilities::GetXProperty prop (display, w, atoms.windowState, 0, 128, false, XA_ATOM);
+    return hasWindowStates (display, w, atoms.windowState, { atoms.windowStateMaximisedHorz, atoms.windowStateMaximisedVert });
+}
 
-    if (! (prop.success && prop.actualFormat == 32 && prop.actualType == XA_ATOM))
-        return false;
-
-    const auto* data = unalignedPointerCast<const long*> (prop.data);
-    const auto end = data + prop.numItems;
-
-    return    std::find (data, end, atoms.windowStateMaximisedHorz) != end
-           && std::find (data, end, atoms.windowStateMaximisedVert) != end;
+bool XWindowSystem::hasFullScreenState (::Window w) const
+{
+    const auto fullScreen = XWindowSystemUtilities::Atoms::getIfExists (display, "_NET_WM_STATE_FULLSCREEN");
+    return fullScreen != None && hasWindowStates (display, w, atoms.windowState, { fullScreen });
 }
 
 void XWindowSystem::propertyNotifyEvent (X11ComponentPeer* peer, const XPropertyEvent& event) const

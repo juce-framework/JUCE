@@ -205,9 +205,10 @@ public:
     bool isMinimised  (::Window) const;
     void setMinimiseAllowed (::Window, int styleFlags, bool allowed) const;
     bool isFullScreen (::Window) const;
+    bool hasFullScreenState (::Window) const;
 
     void setMaximised (::Window, bool shouldBeMinimised) const;
-    void removeFullScreenState (::Window) const;
+    void setFullScreenState (ComponentPeer&, bool shouldBeFullScreen) const;
 
     void toFront  (::Window, bool makeActive) const;
     void toBehind (::Window, ::Window otherWindow) const;
