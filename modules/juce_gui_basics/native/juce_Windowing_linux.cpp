@@ -540,14 +540,18 @@ public:
 
         physicalBounds = XWindowSystem::getInstance()->getWindowBounds (windowH, parentWindow);
 
-        const auto isMaximised = XWindowSystem::getInstance()->isFullScreen (windowH);
-        const auto wasMaximised = std::exchange (maximisedByWindowManager, isMaximised);
-        const auto usingNativeTitleBar = (getStyleFlags() & windowHasTitleBar) != 0;
+        // Some window managers don't report that a window is maximised while it has the full-screen state
+        if (! XWindowSystem::getInstance()->hasFullScreenState (windowH))
+        {
+            const auto isMaximised = XWindowSystem::getInstance()->isFullScreen (windowH);
+            const auto wasMaximised = std::exchange (maximisedByWindowManager, isMaximised);
+            const auto usingNativeTitleBar = (getStyleFlags() & windowHasTitleBar) != 0;
 
-        // Without a native title bar, setFullScreen only resizes the window, so the window manager
-        // doesn't report it as maximised.
-        if (usingNativeTitleBar || isMaximised != wasMaximised)
-            fullScreen = isMaximised;
+            // Without a native title bar, setFullScreen only resizes the window, so the window manager
+            // doesn't report it as maximised.
+            if (usingNativeTitleBar || isMaximised != wasMaximised)
+                fullScreen = isMaximised;
+        }
 
         updateScaleFactorFromNewBounds (physicalBounds, true);
 
@@ -874,21 +878,30 @@ static void setBoundsKeepingFullScreenState (Component& comp, Rectangle<int> bou
 
 void Desktop::setKioskComponent (Component* comp, bool enableOrDisable, bool)
 {
+    const auto setFullScreenState = [&]
+    {
+        if (auto* peer = comp->getPeer())
+            XWindowSystem::getInstance()->setFullScreenState (*peer, enableOrDisable);
+    };
+
+    // The window manager restores the bounds that the window had when the state was added. Bounds that
+    // are requested after the state is removed can lose the height of a title bar that is being restored.
     if (enableOrDisable)
     {
+        setFullScreenState();
         setBoundsKeepingFullScreenState (*comp, getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
         return;
     }
 
-    if (auto* peer = comp->getPeer())
-    {
-        // A full-screen window that already covered the display keeps the state. The window manager may
-        // have set it before kiosk mode, and would restore the bounds from before the window was full screen.
-        if (! (peer->isFullScreen() && comp->getBounds() == kioskComponentOriginalBounds))
-            XWindowSystem::getInstance()->removeFullScreenState ((::Window) peer->getNativeHandle());
-    }
+    // A full-screen window that already covered the display keeps the state. The window manager may
+    // have set it before kiosk mode, and would restore the bounds from before the window was full screen.
+    const auto* peer = comp->getPeer();
+    const auto keepsState = peer != nullptr && peer->isFullScreen() && comp->getBounds() == kioskComponentOriginalBounds;
 
     setBoundsKeepingFullScreenState (*comp, kioskComponentOriginalBounds);
+
+    if (! keepsState)
+        setFullScreenState();
 }
 
 void Displays::findDisplays (const Desktop& desktop)
