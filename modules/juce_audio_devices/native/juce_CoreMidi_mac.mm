@@ -1098,14 +1098,14 @@ struct CoreMidiHelpers
                 //   problems with message addressing if the total number of endpoints on the device is
                 //   greater than this.
                 //   - e.g. the IAC client allows more than 16 buses, each of which is a single entity
-                //     containing an input and and output endpoint.
+                //     containing an input and an output endpoint.
                 // - The mapping between entities and function blocks isn't clear. If an entity has
                 //   only inputs or only outputs, this is fairly straightforward. But, if the entity
                 //   has a mismatched non-zero number of inputs and outputs this can't be represented
                 //   as a function block.
                 // Instead of grouping ports in this way, we create a separate UMP endpoint for each
                 // port. This means that, if the device holds more than 16 ins/outs, we can create
-                // and endpoint for each, and we don't need to worry about addressing messages to
+                // an endpoint for each, and we don't need to worry about addressing messages to
                 // groups indices that can't be represented in UMP.
 
                 // It seems that OSX can be a bit picky about the thread that's first used to
@@ -1121,28 +1121,34 @@ struct CoreMidiHelpers
                 // Resolve duplicates in favour of the devices that the system reported as UMP-native
                 result.insert (allUmpDevices.begin(), allUmpDevices.end());
 
-                // We've found all UMP endpoints; find the devices holding those endpoints
-                const auto umpDevices = std::invoke ([&]
+                // We've found all UMP endpoints; find the ports used by those endpoints, and the
+                // devices holding them.
+                // Virtual endpoints don't belong to a device, so a null device must not be used to
+                // decide whether two ports are related. Virtual UMP endpoints can only be recognised
+                // by their ports.
+                std::set<MIDIEndpointRef> umpPorts;
+                std::set<MIDIDeviceRef> umpDevices;
+
+                for (const auto& item : result)
                 {
-                    std::set<MIDIDeviceRef> set;
-
-                    for (const auto& item : result)
+                    for (const auto port : { item.second.src, item.second.dst })
                     {
-                        set.insert (findDevice (findEntity (item.second.src)));
-                        set.insert (findDevice (findEntity (item.second.dst)));
-                    }
+                        if (port == MIDIEndpointRef{})
+                            continue;
 
-                    return set;
-                });
+                        umpPorts.insert (port);
+
+                        if (const auto device = findDevice (findEntity (port)); device != MIDIDeviceRef{})
+                            umpDevices.insert (device);
+                    }
+                }
 
                 // Now look for endpoints that aren't part of a UMP device
                 for (const auto dir : ump::ioKinds)
                 {
                     forEachEndpointInDirection (dir, [&] (MIDIEndpointRef e)
                     {
-                        const auto endpointDevice = findDevice (findEntity (e));
-
-                        if (umpDevices.count (endpointDevice) != 0)
+                        if (umpPorts.count (e) != 0 || umpDevices.count (findDevice (findEntity (e))) != 0)
                             return;
 
                         const auto port = getConnectedEndpointInfo (e);
