@@ -122,10 +122,15 @@ public:
         return scale.isHostScale() ? std::optional (scale.get()) : std::nullopt;
     }
 
-    Rectangle<int> convertToHostBounds (Rectangle<float> pluginRect) const
+    Rectangle<float> convertToUnroundedHostBounds (Rectangle<float> pluginRect) const
     {
         jassert (observed != nullptr);
-        return (observed->localAreaToGlobal (pluginRect) * getPlatformAndDesktopScale()).withZeroOrigin().toNearestIntEdges();
+        return (observed->localAreaToGlobal (pluginRect) * getPlatformAndDesktopScale()).withZeroOrigin();
+    }
+
+    Rectangle<int> convertToHostBounds (Rectangle<float> pluginRect) const
+    {
+        return convertToUnroundedHostBounds (pluginRect).toNearestIntEdges();
     }
 
     Rectangle<float> convertFromHostBounds (Rectangle<int> hostViewRect) const
