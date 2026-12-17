@@ -112,7 +112,18 @@ void Desktop::setKioskComponent (Component* comp, bool enableOrDisable, bool)
     }
 
     if (enableOrDisable)
+    {
         comp->setBounds (getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
+        return;
+    }
+
+    if (auto* peer = comp->getPeer())
+    {
+        // A full-screen window that already covered the display keeps the state. The window manager may
+        // have set it before kiosk mode, and would restore the bounds from before the window was full screen.
+        if (! (peer->isFullScreen() && comp->getBounds() == kioskComponentOriginalBounds))
+            XWindowSystem::getInstance()->removeFullScreenState ((::Window) peer->getNativeHandle());
+    }
 }
 
 void Displays::findDisplays (const Desktop& desktop)
