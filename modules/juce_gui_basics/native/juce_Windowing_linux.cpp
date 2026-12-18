@@ -100,6 +100,27 @@ JUCE_API bool JUCE_CALLTYPE Process::isForegroundProcess()
 JUCE_API void JUCE_CALLTYPE Process::makeForegroundProcess()  {}
 JUCE_API void JUCE_CALLTYPE Process::hide()                   {}
 
+// A component embedded in another process's window, such as a plug-in editor hosted out of process,
+// is in the foreground when that process has the input focus, even though this process may never
+// receive it.
+bool detail::WindowingHelpers::isEmbeddedInForegroundProcess (Component* c)
+{
+    if (c == nullptr)
+        return false;
+
+    auto* peer = c->getPeer();
+
+    if (peer == nullptr)
+        return true;
+
+    auto* x11Peer = dynamic_cast<X11ComponentPeer*> (peer);
+
+    if (x11Peer == nullptr || x11Peer->getParentWindow() == 0)
+        return false;
+
+    return XWindowSystem::getInstance()->isWindowOfFocusedClient (x11Peer->getParentWindow());
+}
+
 //==============================================================================
 static void setBoundsKeepingFullScreenState (Component& comp, Rectangle<int> bounds)
 {

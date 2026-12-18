@@ -41,7 +41,7 @@ struct WindowingHelpers
 
     static Image createIconForFile (const File& file);
 
-    #if JUCE_WINDOWS
+    #if JUCE_WINDOWS || JUCE_LINUX || JUCE_BSD
      static bool isEmbeddedInForegroundProcess (Component* c);
     #else
      static bool isEmbeddedInForegroundProcess (Component*) { return false; }
