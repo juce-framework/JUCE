@@ -348,6 +348,8 @@ private:
     void handleExposeEvent          (X11ComponentPeer*, XExposeEvent&) const;
     void handleConfigureNotifyEvent (X11ComponentPeer*, XConfigureEvent&) const;
     void handleGravityNotify        (X11ComponentPeer*) const;
+    void handleReparentNotify       (X11ComponentPeer*, const XReparentEvent&) const;
+    void handleHostWindowMoved      (X11ComponentPeer*) const;
     void propertyNotifyEvent        (X11ComponentPeer*, const XPropertyEvent&) const;
     void handleMappingNotify        (XMappingEvent&) const;
     void handleClientMessageEvent   (X11ComponentPeer*, XClientMessageEvent&, XEvent&) const;
