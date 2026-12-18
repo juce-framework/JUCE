@@ -818,12 +818,6 @@ private:
         return toplevelRole != nullptr ? toplevelRole->toplevel.get() : nullptr;
     }
 
-    WaylandPopup* getPopup() const noexcept
-    {
-        auto* popupRole = getPopupRole();
-        return popupRole != nullptr ? popupRole->popup.get() : nullptr;
-    }
-
     class OpenGLSurface final : public WaylandOpenGLSurface
     {
     public:
