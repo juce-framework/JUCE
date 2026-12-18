@@ -170,11 +170,25 @@ public:
         const auto newPosition = instance->getScreenPosition (parentWindow);
         const auto oldPosition = std::exchange (hostScreenPosition, newPosition);
 
-        if (! oldPosition.has_value() || newPosition == *oldPosition)
+        if (newPosition == oldPosition)
             return;
 
         updateWindowBounds();
-        moveWindowsTransientFor (instance->findTopLevelClientWindowOf (parentWindow), newPosition - *oldPosition);
+
+        // A window manager may only start to manage the host's window after this window has been
+        // moved into it, which changes the top-level window that is found for the host
+        updateTransientForOfAssociatedWindows();
+
+        if (oldPosition.has_value())
+            moveWindowsTransientFor (instance->findTopLevelClientWindowOf (parentWindow), newPosition - *oldPosition);
+    }
+
+    void updateTransientForOfAssociatedWindows()
+    {
+        for (int i = 0; i < getNumPeers(); ++i)
+            if (auto* other = dynamic_cast<LinuxComponentPeer*> (getPeer (i)))
+                if (auto* associated = other->getAssociatedComponent(); associated != nullptr && associated->getPeer() == this)
+                    other->updateTransientFor();
     }
 
     void moveWindowsTransientFor (::Window transientParent, Point<int> delta)
@@ -520,7 +534,13 @@ public:
 
     //==============================================================================
     ::Window getParentWindow()                         { return parentWindow; }
-    void setParentWindow (::Window newParent)          { parentWindow = newParent; }
+
+    void setParentWindow (::Window newParent)
+    {
+        parentWindow = newParent;
+        hostScreenPosition.reset();
+        updateTransientForOfAssociatedWindows();
+    }
 
     //==============================================================================
     bool isConstrainedNativeWindow() const

@@ -4054,7 +4054,7 @@ void XWindowSystem::handleWindowMessage (LinuxComponentPeer* peer, XEvent& event
         case ClientMessage:         handleClientMessageEvent   (peer, event.xclient, event);           break;
         case SelectionNotify:       dragAndDropStateMap[peer].handleDragAndDropSelection (event);      break;
         case ConfigureNotify:       handleConfigureNotifyEvent (peer, event.xconfigure);               break;
-        case ReparentNotify:
+        case ReparentNotify:        handleReparentNotify       (peer, event.xreparent);                break;
         case GravityNotify:         handleGravityNotify (peer);                                        break;
         case SelectionClear:        dragAndDropStateMap[peer].handleExternalSelectionClear();          break;
         case SelectionRequest:      dragAndDropStateMap[peer].handleExternalSelectionRequest (event);  break;
@@ -4504,6 +4504,34 @@ void XWindowSystem::handleGravityNotify (LinuxComponentPeer* peer) const
     peer->handleMovedOrResized();
 }
 
+void XWindowSystem::handleReparentNotify (LinuxComponentPeer* peer, const XReparentEvent& reparentEvent) const
+{
+    // A window manager reparents a top-level window into its frame, which doesn't embed the window
+    if (peer->getParentWindow() != 0 && reparentEvent.window == peer->getWindowHandle())
+        peer->setParentWindow (reparentEvent.parent);
+
+    handleGravityNotify (peer);
+}
+
+void XWindowSystem::handleHostWindowMoved (LinuxComponentPeer* peer) const
+{
+    XEvent reparentEvent;
+
+    // The window that moved may be one that the peer has just been moved into, in which case the
+    // event that tells the peer about its new parent is still waiting behind this one
+    const auto wasReparented = std::invoke ([&]
+    {
+        XWindowSystemUtilities::ScopedXLock xLock;
+        return X11Symbols::getInstance()->xCheckTypedWindowEvent (display, peer->getWindowHandle(), ReparentNotify, &reparentEvent) != 0;
+    });
+
+    if (wasReparented)
+        handleReparentNotify (peer, reparentEvent.xreparent);
+
+    if (ComponentPeer::isValidPeer (peer))
+        peer->hostWindowMoved();
+}
+
 bool XWindowSystem::isIconic (Window w) const
 {
     jassert (w != 0);
@@ -4919,7 +4947,7 @@ void XWindowSystem::windowMessageReceive (XEvent& event)
                 if (i < ComponentPeer::getNumPeers())
                     if (auto* peer = dynamic_cast<LinuxComponentPeer*> (ComponentPeer::getPeer (i)))
                         if (peer->getParentWindow() != 0 && instance->isParentWindowOf (event.xconfigure.window, peer->getWindowHandle()))
-                            peer->hostWindowMoved();
+                            instance->handleHostWindowMoved (peer);
         }
     }
     else if (event.xany.type == KeymapNotify)
