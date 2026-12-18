@@ -133,12 +133,9 @@ public:
             return fromFont (*matchingStyle, nullptr, &f, MetricsMechanism::dwriteOnly);
 
         // No matching typeface style, so let dwrite try to find a reasonable substitute
-        const auto weight = f.isBold() ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
-        const auto italic = f.isItalic() ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+        const auto dwFont = getFirstMatchingFont (*family, f.isBold(), f.isItalic());
 
-        ComSmartPtr<IDWriteFont> dwFont;
-
-        if (FAILED (family->GetFirstMatchingFont (weight, DWRITE_FONT_STRETCH_NORMAL, italic, dwFont.resetAndGetPointerAddress())) || dwFont == nullptr)
+        if (dwFont == nullptr)
             return {};
 
         return fromFont (dwFont, nullptr, &f, MetricsMechanism::dwriteOnly);
@@ -449,6 +446,19 @@ private:
                                                registration);
     }
 
+    static ComSmartPtr<IDWriteFont> getFirstMatchingFont (IDWriteFontFamily& family, bool bold, bool italic)
+    {
+        const auto weight = bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
+        const auto style = italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+
+        ComSmartPtr<IDWriteFont> result;
+
+        if (FAILED (family.GetFirstMatchingFont (weight, DWRITE_FONT_STRETCH_NORMAL, style, result.resetAndGetPointerAddress())))
+            return {};
+
+        return result;
+    }
+
     // This attempts to replicate the behaviour of the non-directwrite typeface lookup in JUCE 7 and older
     static Ptr getLastResortTypeface (const Font& font)
     {
@@ -487,7 +497,23 @@ private:
         if (FAILED (interop->CreateFontFaceFromHdc (dc, dwFontFace.resetAndGetPointerAddress())) || dwFontFace == nullptr)
             return {};
 
-        const auto dwFont = factories->getFonts().findFontForFace (dwFontFace);
+        const auto dwFont = std::invoke ([&]() -> ComSmartPtr<IDWriteFont>
+        {
+            if (auto result = factories->getFonts().findFontForFace (dwFontFace))
+                return result;
+
+            // GetFontFromFontFace can fail under Wine for a face that was created from an HDC, so
+            // look up the family that GDI selected by name instead.
+            WCHAR selectedFamily[LF_FACESIZE]{};
+
+            if (GetTextFaceW (dc, (int) std::size (selectedFamily), selectedFamily) == 0)
+                return {};
+
+            if (const auto family = factories->getFonts().getFamilyByName (selectedFamily))
+                return getFirstMatchingFont (*family, lf.lfWeight == FW_BOLD, lf.lfItalic != FALSE);
+
+            return {};
+        });
 
         if (dwFont == nullptr)
             return {};
