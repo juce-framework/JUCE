@@ -133,8 +133,7 @@ public:
         : ComponentMovementWatcher (this)
     {
         setOpaque (true);
-
-        initSize();
+        setSize (500, 500);
     }
 
     ~MultiTouchDemo() override
@@ -162,7 +161,6 @@ public:
     void componentPeerChanged() override
     {
         setUsingWindowsMultiTouch (true);
-        initSize();
     }
 
     void componentVisibilityChanged() override {}
@@ -302,10 +300,5 @@ public:
     }
 
 private:
-    void initSize()
-    {
-        setSize (500, 500);
-    }
-
     std::vector<std::unique_ptr<InputSource>> sources;
 };
