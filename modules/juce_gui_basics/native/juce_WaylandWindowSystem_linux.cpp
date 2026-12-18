@@ -1145,16 +1145,21 @@ int WaylandWindowSystem::getLargestOutputScale() const
     return result;
 }
 
+static bool hasUsableMode (const std::unique_ptr<WaylandWindowSystem::BoundOutput>& output)
+{
+    return output->currentState.has_value()
+        && output->currentState->modeSize.x > 0
+        && output->currentState->modeSize.y > 0;
+}
+
+bool WaylandWindowSystem::hasUsableOutput() const
+{
+    return std::any_of (outputs.begin(), outputs.end(), hasUsableMode);
+}
+
 Array<Displays::Display> WaylandWindowSystem::findDisplays (float masterScale)
 {
     Array<Displays::Display> result;
-
-    const auto hasUsableMode = [] (const std::unique_ptr<BoundOutput>& output)
-    {
-        return output->currentState.has_value()
-            && output->currentState->modeSize.x > 0
-            && output->currentState->modeSize.y > 0;
-    };
 
     const auto preferredMainOutput = std::invoke ([&]
     {

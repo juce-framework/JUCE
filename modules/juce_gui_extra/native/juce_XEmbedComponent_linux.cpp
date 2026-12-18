@@ -518,10 +518,17 @@ private:
 
             // as the client window is not on any screen yet, we need to guess
             // on which screen it might appear to get a scaling factor :-(
-            auto& displays = Desktop::getInstance().getDisplays();
             auto* peer = owner.getPeer();
-            const double scale = (peer != nullptr ? peer->getPlatformScaleFactor()
-                                                  : displays.getPrimaryDisplay()->scale);
+            const auto scale = std::invoke ([&]
+            {
+                if (peer != nullptr)
+                    return peer->getPlatformScaleFactor();
+
+                if (const auto displayScale = XWindowSystem::getInstance()->getXwaylandDisplayScale())
+                    return *displayScale;
+
+                return Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale;
+            });
 
             const auto topLeftInPeer
                 = (peer != nullptr ? peer->getComponent().getLocalPoint (&owner, Point (0, 0))

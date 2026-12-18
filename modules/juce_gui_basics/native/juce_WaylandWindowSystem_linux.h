@@ -240,6 +240,7 @@ public:
 
     bool isKeyCurrentlyDown (int keyCode) const;
 
+    bool hasUsableOutput() const;
     Array<Displays::Display> findDisplays (float masterScale);
 
     // Exports a surface through xdg_foreign so another process can parent to it (portal dialogs).

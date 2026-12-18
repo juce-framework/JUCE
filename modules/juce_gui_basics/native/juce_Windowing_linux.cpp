@@ -321,7 +321,8 @@ Point<float> MouseInputSource::getCurrentRawMousePosition()
     if (getPointerBackend() == LinuxInputBackend::wayland)
         return WaylandWindowSystem::getInstance()->getCurrentMousePosition();
 
-    return detail::ScalingHelpers::convertPhysicalScreenPointToLogical (XWindowSystem::getInstance()->getCurrentMousePosition());
+    auto* windowSystem = XWindowSystem::getInstance();
+    return detail::ScalingHelpers::scaledScreenPosToUnscaled (windowSystem->physicalToLogical (windowSystem->getCurrentMousePosition()));
 }
 
 void MouseInputSource::setRawMousePosition (Point<float> newPosition)
@@ -330,7 +331,8 @@ void MouseInputSource::setRawMousePosition (Point<float> newPosition)
     if (getPointerBackend() == LinuxInputBackend::wayland)
         return;
 
-    XWindowSystem::getInstance()->setMousePosition (detail::ScalingHelpers::convertLogicalScreenPointToPhysical (newPosition));
+    auto* windowSystem = XWindowSystem::getInstance();
+    windowSystem->setMousePosition (windowSystem->logicalToPhysical (detail::ScalingHelpers::unscaledScreenPosToScaled (newPosition)));
 }
 
 //==============================================================================

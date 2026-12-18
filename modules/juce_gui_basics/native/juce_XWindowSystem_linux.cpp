@@ -3372,6 +3372,71 @@ Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
     return displays;
 }
 
+// Xwayland's screen runs from the origin to the far edge of the compositor's layout, in the
+// pixels that X11 clients are expected to draw. Compositors express scales in 120ths, and
+// report logical sizes as whole numbers.
+static std::optional<double> calculateXwaylandScale (const Array<Displays::Display>& waylandDisplays, float masterScale, int screenWidth)
+{
+    auto layoutRight = 0.0f;
+
+    for (const auto& d : waylandDisplays)
+        layoutRight = jmax (layoutRight, d.logicalBounds.getRight());
+
+    const auto compositorLayoutRight = (double) layoutRight * masterScale;
+
+    if (screenWidth <= 0 || compositorLayoutRight <= 0.0)
+        return {};
+
+    return jmax (1.0, std::round (120.0 * screenWidth / compositorLayoutRight) / 120.0);
+}
+
+std::optional<double> XWindowSystem::getXwaylandScale() const
+{
+    if (! isUsingWaylandBackend())
+        return {};
+
+    // While the compositor has no output there is no layout to compare the screen with
+    if (! WaylandWindowSystem::getInstance()->hasUsableOutput())
+        return {};
+
+    const auto& desktop = Desktop::getInstance();
+    return calculateXwaylandScale (desktop.getDisplays().displays, desktop.getGlobalScaleFactor(), screenWidth);
+}
+
+std::optional<double> XWindowSystem::getXwaylandDisplayScale() const
+{
+    if (const auto scale = getXwaylandScale())
+        return *scale * Desktop::getInstance().getGlobalScaleFactor();
+
+    return {};
+}
+
+Point<float> XWindowSystem::logicalToPhysical (Point<float> logical) const
+{
+    if (const auto scale = getXwaylandDisplayScale())
+        return logical * (float) *scale;
+
+    return Desktop::getInstance().getDisplays().logicalToPhysical (logical);
+}
+
+Point<float> XWindowSystem::physicalToLogical (Point<float> physical) const
+{
+    if (const auto scale = getXwaylandDisplayScale())
+        return physical / (float) *scale;
+
+    return Desktop::getInstance().getDisplays().physicalToLogical (physical);
+}
+
+const Displays::Display* XWindowSystem::getDisplayForPhysicalBounds (Rectangle<int> physicalBounds) const
+{
+    const auto& displays = Desktop::getInstance().getDisplays();
+
+    if (const auto scale = getXwaylandDisplayScale())
+        return displays.getDisplayForRect ((physicalBounds.toFloat() / (float) *scale).toNearestInt());
+
+    return displays.getDisplayForRect (physicalBounds, true);
+}
+
 ::Window XWindowSystem::createKeyProxy (::Window windowH)
 {
     jassert (windowH != 0);
@@ -3948,7 +4013,8 @@ bool XWindowSystem::initialiseXDisplay()
     // Create our message window (this will never be mapped)
     auto screen = X11Symbols::getInstance()->xDefaultScreen (display);
     auto root = X11Symbols::getInstance()->xRootWindow (display, screen);
-    X11Symbols::getInstance()->xSelectInput (display, root, SubstructureNotifyMask | PropertyChangeMask);
+    X11Symbols::getInstance()->xSelectInput (display, root, StructureNotifyMask | SubstructureNotifyMask | PropertyChangeMask);
+    screenWidth = X11Symbols::getInstance()->xDisplayWidth (display, screen);
 
    #if JUCE_USE_XINPUT
     XInputHelpers::registerForDeviceChanges (display, root);
@@ -4964,6 +5030,13 @@ void XWindowSystem::windowMessageReceive (XEvent& event)
                 return;
             }
 
+            if (event.type == ConfigureNotify && event.xconfigure.window == X11Symbols::getInstance()->xDefaultRootWindow (instance->display))
+            {
+                // Xlib's copy of the screen's size isn't updated when the screen is resized
+                instance->screenWidth = event.xconfigure.width;
+                return;
+            }
+
             if (event.type == PropertyNotify && instance->updateWorkAreas (event.xproperty.atom))
                 NullCheckedInvocation::invoke (instance->displaysChangedCallback);
 
@@ -5003,13 +5076,16 @@ Image createSnapshotOfNativeWindow (void* window)
     if (! X11Symbols::getInstance()->xGetGeometry (display, (::Drawable) window, &root, &wx, &wy, &ww, &wh, &bw, &bitDepth))
         return {};
 
-    const auto scale = []
+    const auto scale = std::invoke ([]
     {
+        if (const auto displayScale = XWindowSystem::getInstance()->getXwaylandDisplayScale())
+            return *displayScale;
+
         if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
             return d->scale;
 
         return 1.0;
-    }();
+    });
 
     auto image = Image { new XBitmapImage { X11Symbols::getInstance()->xGetImage (display,
                                                                                   (::Drawable) window,
@@ -5021,6 +5097,84 @@ Image createSnapshotOfNativeWindow (void* window)
                                                                                   ZPixmap) } };
     return image.rescaled ((int) ((double) ww / scale), (int) ((double) wh / scale));
 }
+
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+class XwaylandScaleTests final : public UnitTest
+{
+public:
+    XwaylandScaleTests()
+        : UnitTest ("XwaylandScale", UnitTestCategories::gui) {}
+
+    void runTest() override
+    {
+        const auto makeDisplays = [] (std::initializer_list<Rectangle<float>> logicalBounds)
+        {
+            Array<Displays::Display> displays;
+
+            for (const auto& bounds : logicalBounds)
+            {
+                Displays::Display d;
+                d.logicalBounds = bounds;
+                displays.add (d);
+            }
+
+            return displays;
+        };
+
+        // A screen of 1920 pixels for a layout of 960 logical pixels, as Mutter has for a display
+        // of 1280 pixels at 133%
+        constexpr auto screenWidth = 1920;
+        constexpr auto layoutWidth = 960.0f;
+        constexpr auto height = 600.0f;
+
+        testCase ("The scale is the ratio of the X server's screen to the compositor's layout", [&]
+        {
+            const auto displays = makeDisplays ({ { layoutWidth, height } });
+
+            expect (calculateXwaylandScale (displays, 1.0f, screenWidth) == 2.0);
+            expect (calculateXwaylandScale (displays, 1.0f, screenWidth / 2) == 1.0);
+            expect (calculateXwaylandScale (displays, 1.0f, screenWidth * 3 / 4) == 1.5);
+        });
+
+        testCase ("The desktop's global scale doesn't change the scale", [&]
+        {
+            const auto displays = makeDisplays ({ { layoutWidth / 2.0f, height / 2.0f } });
+
+            expect (calculateXwaylandScale (displays, 2.0f, screenWidth) == 2.0);
+        });
+
+        testCase ("The layout ends at the far edge of the last display", [&]
+        {
+            const auto half = layoutWidth / 2.0f;
+
+            expect (calculateXwaylandScale (makeDisplays ({ { half, height }, { half, 0.0f, half, height } }), 1.0f, screenWidth) == 2.0);
+            expect (calculateXwaylandScale (makeDisplays ({ { half, 0.0f, half, height } }), 1.0f, screenWidth) == 2.0);
+        });
+
+        testCase ("A logical size that the compositor has rounded gives the scale it was rounded from", [&]
+        {
+            expect (calculateXwaylandScale (makeDisplays ({ { 1707.0f, 960.0f } }), 1.0f, 2560) == 1.5);
+            expect (calculateXwaylandScale (makeDisplays ({ { 2194.0f, 1234.0f } }), 1.0f, 3840) == 1.75);
+        });
+
+        testCase ("No scale is found when there is no screen or layout to compare", [&]
+        {
+            expect (calculateXwaylandScale ({}, 1.0f, screenWidth) == std::nullopt);
+            expect (calculateXwaylandScale (makeDisplays ({ { layoutWidth, height } }), 1.0f, 0) == std::nullopt);
+        });
+
+        testCase ("A screen that is narrower than the layout has a scale of 1", [&]
+        {
+            expect (calculateXwaylandScale (makeDisplays ({ { layoutWidth, height } }), 1.0f, screenWidth / 4) == 1.0);
+        });
+    }
+};
+
+static XwaylandScaleTests xwaylandScaleTests;
+
+#endif
 
 //==============================================================================
 #if JUCE_UNIT_TESTS && JUCE_USE_XINPUT

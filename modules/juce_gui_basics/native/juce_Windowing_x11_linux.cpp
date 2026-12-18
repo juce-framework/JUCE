@@ -277,7 +277,8 @@ public:
         const auto scaled = correctedNewBounds.toFloat() * getPlatformScaleFactor();
 
         using SH = detail::ScalingHelpers;
-        const auto physical = SH::convertLogicalScreenPointToPhysical (correctedNewBounds.getPosition().toFloat());
+        const auto position = SH::unscaledScreenPosToScaled (correctedNewBounds.getPosition().toFloat());
+        const auto physical = XWindowSystem::getInstance()->logicalToPhysical (position);
 
         forceSetBoundsPhysical ((parentWindow == 0 ? scaled.withPosition (physical)
                                                    : scaled).toNearestInt(),
@@ -401,7 +402,7 @@ public:
 
             if (shouldBeFullScreen)
                 r = usingNativeTitleBar ? XWindowSystem::getInstance()->getWindowBounds (windowH, parentWindow)
-                                        : Desktop::getInstance().getDisplays().getDisplayForRect (physicalBounds, true)->userBounds.getSmallestIntegerContainer();
+                                        : XWindowSystem::getInstance()->getDisplayForPhysicalBounds (physicalBounds)->userBounds.getSmallestIntegerContainer();
 
             if (! r.isEmpty())
                 setBounds (detail::ScalingHelpers::scaledScreenPosToUnscaled (component, r), shouldBeFullScreen);
@@ -790,13 +791,15 @@ private:
     template <typename This>
     static Point<float> localToGlobal (This& t, Point<float> relativePosition)
     {
-        return detail::ScalingHelpers::convertPhysicalScreenPointToLogical (localToMultimonitor (t, relativePosition));
+        const auto logical = XWindowSystem::getInstance()->physicalToLogical (localToMultimonitor (t, relativePosition));
+        return detail::ScalingHelpers::scaledScreenPosToUnscaled (logical);
     }
 
     template <typename This>
     static Point<float> globalToLocal (This& t, Point<float> screenPosition)
     {
-        return multimonitorToLocal (t, detail::ScalingHelpers::convertLogicalScreenPointToPhysical (screenPosition));
+        const auto scaled = detail::ScalingHelpers::unscaledScreenPosToScaled (screenPosition);
+        return multimonitorToLocal (t, XWindowSystem::getInstance()->logicalToPhysical (scaled));
     }
 
     Point<int> getPhysicalScreenPosition() const
@@ -828,17 +831,26 @@ private:
 
     void updateScaleFactorFromNewBounds (const Rectangle<int>& newBounds, bool isPhysical)
     {
-        const auto translationScale = isPhysical ? 1.0f : getPlatformScaleFactor();
-        const auto translation = (parentWindow != 0 ? (getPhysicalScreenPosition().toFloat() / translationScale).roundToInt() : Point<int>());
-        const auto& desktop = Desktop::getInstance();
-
         const auto prev = getPlatformScaleFactor();
 
-        if (auto* display = desktop.getDisplays().getDisplayForRect (newBounds.translated (translation.x, translation.y),
-                                                                     isPhysical))
+        const auto newScale = std::invoke ([&]() -> std::optional<double>
         {
-            currentScaleFactor = display->scale / desktop.getGlobalScaleFactor();
-        }
+            if (const auto scale = XWindowSystem::getInstance()->getXwaylandScale())
+                return scale;
+
+            const auto translationScale = isPhysical ? 1.0f : getPlatformScaleFactor();
+            const auto translation = (parentWindow != 0 ? (getPhysicalScreenPosition().toFloat() / translationScale).roundToInt() : Point<int>());
+            const auto& desktop = Desktop::getInstance();
+
+            if (auto* display = desktop.getDisplays().getDisplayForRect (newBounds.translated (translation.x, translation.y),
+                                                                         isPhysical))
+                return display->scale / desktop.getGlobalScaleFactor();
+
+            return {};
+        });
+
+        if (newScale.has_value())
+            currentScaleFactor = *newScale;
 
         const auto next = getPlatformScaleFactor();
 
@@ -859,7 +871,7 @@ private:
 
     void updateVBlankTimer()
     {
-        if (auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (physicalBounds, true))
+        if (auto* display = XWindowSystem::getInstance()->getDisplayForPhysicalBounds (physicalBounds))
         {
             // Some systems fail to set an explicit refresh rate, or ask for a refresh rate of 0
             // (observed on Raspbian Bullseye over VNC). In these situations, use a fallback value.

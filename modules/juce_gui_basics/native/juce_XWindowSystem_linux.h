@@ -247,6 +247,22 @@ public:
     void setDisplaysChangedCallback (std::function<void()> callback)  { displaysChangedCallback = std::move (callback); }
     bool hasDisplaysChangedCallback() const noexcept                  { return displaysChangedCallback != nullptr; }
 
+    /*  An X server that is used while the desktop's displays describe Wayland outputs is taken to
+        be Xwayland, which has a scale of its own: the number of its pixels to one of the
+        compositor's logical pixels. Returns nullopt when the desktop's displays are the X
+        server's, or when the scale can't be found.
+    */
+    std::optional<double> getXwaylandScale() const;
+
+    // The scale that a display of the desktop would have for Xwayland's screen, which includes the
+    // desktop's global scale
+    std::optional<double> getXwaylandDisplayScale() const;
+
+    // The logical coordinates are those of the desktop's displays, as they are for Displays
+    Point<float> logicalToPhysical (Point<float> logical) const;
+    Point<float> physicalToLogical (Point<float> physical) const;
+    const Displays::Display* getDisplayForPhysicalBounds (Rectangle<int> physicalBounds) const;
+
     ::Window createKeyProxy (::Window);
     void deleteKeyProxy (::Window) const;
 
@@ -388,6 +404,7 @@ private:
 
     std::function<void()> displaysChangedCallback;
     std::vector<Rectangle<int>> currentWorkAreas;
+    int screenWidth = 0;
 
     int shmCompletionEvent = 0;
     unsigned char pointerMap[9]{};
