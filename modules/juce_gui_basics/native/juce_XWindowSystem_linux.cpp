@@ -2533,6 +2533,42 @@ bool XWindowSystem::isFocused (::Window windowH) const
     return isParentWindowOf (windowH, focusedWindow);
 }
 
+// Processes are compared through _NET_WM_PID, which most toolkits set. Without it, only the
+// top-level window that contains windowH counts.
+bool XWindowSystem::isWindowOfFocusedClient (::Window windowH) const
+{
+    jassert (windowH != 0);
+
+    int revert = 0;
+    Window focusedWindow = 0;
+    XWindowSystemUtilities::ScopedXLock xLock;
+    X11Symbols::getInstance()->xGetInputFocus (display, &focusedWindow, &revert);
+
+    if (focusedWindow == None || focusedWindow == PointerRoot)
+        return false;
+
+    const auto topLevel = findTopLevelClientWindowOf (windowH);
+    const auto focusedTopLevel = findTopLevelClientWindowOf (focusedWindow);
+
+    if (topLevel == focusedTopLevel)
+        return true;
+
+    const auto getPid = [this] (::Window w) -> std::optional<unsigned long>
+    {
+        XWindowSystemUtilities::GetXProperty prop (display, w, atoms.pid, 0, 1, false, XA_CARDINAL);
+
+        if (! prop.success || prop.actualFormat != 32 || prop.numItems != 1 || prop.data == nullptr)
+            return {};
+
+        unsigned long pid = 0;
+        memcpy (&pid, prop.data, sizeof (unsigned long));
+        return pid;
+    };
+
+    const auto pid = getPid (topLevel);
+    return pid.has_value() && pid == getPid (focusedTopLevel);
+}
+
 ::Window XWindowSystem::getFocusWindow (::Window windowH) const
 {
     jassert (windowH != 0);

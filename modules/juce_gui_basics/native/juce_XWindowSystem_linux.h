@@ -214,6 +214,7 @@ public:
     void toBehind (::Window, ::Window otherWindow) const;
 
     bool isFocused (::Window) const;
+    bool isWindowOfFocusedClient (::Window) const;
     bool grabFocus (::Window) const;
 
     bool canUseSemiTransparentWindows() const;
