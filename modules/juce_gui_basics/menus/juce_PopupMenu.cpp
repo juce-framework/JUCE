@@ -952,7 +952,9 @@ struct MenuWindow final : public Component, private AsyncUpdater
 
     bool doesAnyJuceCompHaveFocus()
     {
-        if (! detail::WindowingHelpers::isForegroundOrEmbeddedProcess (componentAttachedTo))
+        // Submenus have no target component of their own, so the embedding check uses the
+        // component the top-level menu was opened from.
+        if (! detail::WindowingHelpers::isForegroundOrEmbeddedProcess (options.getTopLevelTargetComponent()))
             return false;
 
         if (Component::getCurrentlyFocusedComponent() != nullptr)
