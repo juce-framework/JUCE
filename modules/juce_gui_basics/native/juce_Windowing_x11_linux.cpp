@@ -437,7 +437,7 @@ public:
 
     void toFront (bool makeActive) override
     {
-        if (makeActive)
+        if (makeActive && component.isVisible())
         {
             setVisible (true);
             grabFocus();
