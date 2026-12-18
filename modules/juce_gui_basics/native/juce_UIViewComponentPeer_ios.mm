@@ -582,6 +582,7 @@ public:
     String stringBeingComposed;
     int startOfMarkedTextInTextInputTarget = 0;
     bool fullScreen = false, insideDrawRect = false;
+    std::optional<Rectangle<int>> windowFrameBeingSet;
     NSUniquePtr<JuceTextView> hiddenTextInput { [[JuceTextView alloc] initWithOwner: this] };
     NSUniquePtr<JuceTextInputTokenizer> tokenizer { [[JuceTextInputTokenizer alloc] initWithPeer: this] };
     SharedResourcePointer<WindowSceneTracker> windowSceneTracker;
@@ -2081,8 +2082,18 @@ void UIViewComponentPeer::setBounds (const Rectangle<int>& newBounds, const bool
     }
     else
     {
+        // Setting the frame of the window can cause UIKit to synchronously call back into this
+        // function. On iPadOS 27 this recursion never ends if UIKit rejects the requested frame,
+        // so we bail out if we are asked for the same frame that we're already in the middle
+        // of setting.
+        if (windowFrameBeingSet == newBounds)
+            return;
+
         if (window != nil)
+        {
+            const ScopedValueSetter scope { windowFrameBeingSet, std::optional { newBounds } };
             window.frame = convertToCGRect (newBounds);
+        }
 
         view.frame = CGRectMake (0, 0, (CGFloat) newBounds.getWidth(), (CGFloat) newBounds.getHeight());
 
