@@ -1320,6 +1320,19 @@ private:
 
         if (auto* cachedImage = CachedImage::get (comp))
         {
+           #if JUCE_LINUX || JUCE_BSD
+            if (context.nativeContext != nullptr)
+            {
+                // The window system's events may be dispatched from here, and handling one may
+                // detach the context or give the component another cached image
+                const WeakReference<Attachment> weakThis { this };
+                context.nativeContext->initialiseOnMessageThread();
+
+                if (weakThis == nullptr || CachedImage::get (comp) != cachedImage)
+                    return;
+            }
+           #endif
+
             cachedImage->start(); // (must wait until this is attached before starting its thread)
             cachedImage->updateViewportSize();
 
@@ -1333,6 +1346,7 @@ private:
             cachedImage->checkViewportBounds();
     }
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Attachment)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Attachment)
 };
 
