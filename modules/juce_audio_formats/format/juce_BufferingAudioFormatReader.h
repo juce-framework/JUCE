@@ -55,7 +55,12 @@ public:
                                 when no longer needed
         @param timeSliceThread  the thread that should be used to do the background reading.
                                 Make sure that the thread you supply is running, and won't
-                                be deleted while the reader object still exists.
+                                be deleted while the reader object still exists. If the
+                                source reader is, or reads from, another BufferingAudioReader,
+                                that reader must use a different thread. Otherwise it can't
+                                buffer any samples while this reader is waiting for them, so
+                                reads from it can time out and return silence, or never return
+                                if it has a negative timeout.
         @param samplesToBuffer  the total number of samples to buffer ahead.
     */
     BufferingAudioReader (AudioFormatReader* sourceReader,

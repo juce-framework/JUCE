@@ -256,6 +256,8 @@ public:
 
     void runTest() override
     {
+        constexpr int maximumTimeoutMs { 30'000 };
+
         TimeSliceThread thread ("TestBackgroundThread");
         thread.startThread (Thread::Priority::normal);
 
@@ -306,7 +308,7 @@ public:
                 expect (! isSilent (source));
 
                 BufferingAudioReader reader (new TestAudioFormatReader (&source), thread, bufferSize);
-                reader.setReadTimeout (-1);
+                reader.setReadTimeout (maximumTimeoutMs);
 
                 auto destination = generateTestBuffer (random, bufferSize);
                 expect (! isSilent (destination));
@@ -325,7 +327,7 @@ public:
             AudioBuffer<double> source { &sourcePtr, 1, (int) sourceData.size() };
 
             BufferingAudioReader reader (new TestAudioFormatReader (&source), thread, bufferSize);
-            reader.setReadTimeout (-1);
+            reader.setReadTimeout (maximumTimeoutMs);
 
             AudioBuffer<double> destination (1, (int) sourceData.size());
             destination.clear();
@@ -382,7 +384,7 @@ public:
             expect (! exactlyEqual ((double) (float) source.getSample (0, 1), source.getSample (0, 1)));
 
             BufferingAudioReader reader (createSourceReader(), thread, bufferSize);
-            reader.setReadTimeout (-1);
+            reader.setReadTimeout (maximumTimeoutMs);
 
             AudioBuffer<double> destination (1, numSamples);
             destination.clear();
@@ -398,11 +400,14 @@ public:
             auto* sourcePtr = sourceData.data();
             AudioBuffer<double> source { &sourcePtr, 1, (int) sourceData.size() };
 
-            auto* innerReader = new BufferingAudioReader (new TestAudioFormatReader (&source), thread, bufferSize);
-            innerReader->setReadTimeout (-1);
+            TimeSliceThread innerThread ("TestInnerBackgroundThread");
+            innerThread.startThread (Thread::Priority::normal);
+
+            auto* innerReader = new BufferingAudioReader (new TestAudioFormatReader (&source), innerThread, bufferSize);
+            innerReader->setReadTimeout (maximumTimeoutMs);
 
             BufferingAudioReader reader (innerReader, thread, bufferSize);
-            reader.setReadTimeout (-1);
+            reader.setReadTimeout (maximumTimeoutMs);
 
             AudioBuffer<double> destination (1, (int) sourceData.size());
             destination.clear();
