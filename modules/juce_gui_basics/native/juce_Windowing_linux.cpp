@@ -60,7 +60,10 @@ public:
         parentWindow = parentToAddTo;
 
         if (parentWindow != 0)
+        {
             hostScreenPosition = instance->getScreenPosition (parentWindow);
+            lastKnownScreenPosition = instance->getScreenPosition (windowH);
+        }
 
         setTitle (component.getName());
         updateTransientFor();
@@ -181,6 +184,14 @@ public:
 
         if (oldPosition.has_value())
             moveWindowsTransientFor (instance->findTopLevelClientWindowOf (parentWindow), newPosition - *oldPosition);
+    }
+
+    bool hasMovedFromLastKnownScreenPosition()
+    {
+        const auto newPosition = XWindowSystem::getInstance()->getScreenPosition (windowH);
+        const auto oldPosition = std::exchange (lastKnownScreenPosition, newPosition);
+
+        return oldPosition.has_value() && *oldPosition != newPosition;
     }
 
     void updateTransientForOfAssociatedWindows()
@@ -558,7 +569,10 @@ public:
             return;
         }
 
-        physicalBounds = XWindowSystem::getInstance()->getWindowBounds (windowH, parentWindow);
+        auto* instance = XWindowSystem::getInstance();
+        physicalBounds = instance->getWindowBounds (windowH, parentWindow);
+        lastKnownScreenPosition = parentWindow == 0 ? physicalBounds.getTopLeft()
+                                                    : physicalBounds.getTopLeft() + instance->getPhysicalParentScreenPosition();
 
         // Some window managers don't report that a window is maximised while it has the full-screen state
         if (! XWindowSystem::getInstance()->hasFullScreenState (windowH))
@@ -855,7 +869,7 @@ private:
     ::Window windowH = {}, parentWindow = {};
     Rectangle<int> physicalBounds;
     std::optional<Rectangle<int>> boundsForTransientWindows;
-    std::optional<Point<int>> hostScreenPosition;
+    std::optional<Point<int>> hostScreenPosition, lastKnownScreenPosition;
     ComponentPeer::OptionalBorderSize windowBorder;
     bool fullScreen = false, maximisedByWindowManager = false, isAlwaysOnTop = false;
     std::optional<double> scaleFactorOverride;
