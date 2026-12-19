@@ -4817,7 +4817,12 @@ void XWindowSystem::dismissBlockingModals (X11ComponentPeer* peer, const XConfig
 
     const auto peerHandle = peer->getWindowHandle();
 
-    if (configure.window != peerHandle && isParentWindowOf (configure.window, peerHandle))
+    if (configure.window == peerHandle || ! isParentWindowOf (configure.window, peerHandle))
+        return;
+
+    // A window manager also configures the frame of a window to restack it, which leaves the
+    // window where it was
+    if (peer->hasMovedFromLastKnownScreenPosition())
         dismissBlockingModals (peer);
 }
 
