@@ -257,12 +257,13 @@ public:
             juce_LinuxRemoveRepaintListener (peer, &substitute);
     }
 
-    InitResult initialiseOnRenderThread (OpenGLContext& c)
+    /*  Some EGL implementations dispatch the Wayland display's events while they create a surface,
+        which can paint the component. This must be called on the message thread, after the
+        component has been given its cached image.
+    */
+    void initialiseOnMessageThread()
     {
-        renderContext = EGLHelpers::initEGLContext (api, version, profile, eglDisplay, eglConfig, contextToShareWith);
-
-        if (renderContext == nullptr)
-            return InitResult::fatal;
+        JUCE_ASSERT_MESSAGE_THREAD
 
         eglSurface = PtrEGLSurface { eglCreatePlatformWindowSurface (eglDisplay,
                                                                      eglConfig,
@@ -270,7 +271,18 @@ public:
                                                                      nullptr),
                                      eglDisplay };
 
+        // The surface couldn't be created, so nothing will be drawn. eglGetError() gives the reason.
+        jassert (eglSurface != nullptr);
+    }
+
+    InitResult initialiseOnRenderThread (OpenGLContext& c)
+    {
         if (eglSurface == nullptr)
+            return InitResult::fatal;
+
+        renderContext = EGLHelpers::initEGLContext (api, version, profile, eglDisplay, eglConfig, contextToShareWith);
+
+        if (renderContext == nullptr)
             return InitResult::fatal;
 
         c.makeActive();
