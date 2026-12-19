@@ -2,7 +2,7 @@ name: JUCE Private Nightly Trigger
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '0 4 * * *'
 env:
   GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   TRIGGER_WORKFLOW_REF: develop
