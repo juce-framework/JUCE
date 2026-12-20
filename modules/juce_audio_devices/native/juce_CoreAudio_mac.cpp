@@ -2255,7 +2255,7 @@ private:
 
         AudioWorkgroup getWorkgroup() const final
         {
-            return aggregateDevice.getAudioWorkgroup();
+            return workgroup;
         }
 
         //==============================================================================
@@ -2390,6 +2390,7 @@ private:
         std::array<AudioDevice, 2> ioDevices;
         AggregateDeviceDescription description { aggregateDevicePrefix + String ((int) getpid()), ioDevices };
         AggregateAudioDevice aggregateDevice { description.createAggregateAudioDevice() };
+        AudioWorkgroup workgroup { aggregateDevice.getAudioWorkgroup() };
         String lastError;
         std::atomic<bool> opened{};
         std::atomic<bool> ioDeviceRemovalPending{};
