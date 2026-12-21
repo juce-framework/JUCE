@@ -429,6 +429,8 @@ private:
         std::unique_ptr<WaylandPointerLock> lock;
     };
 
+    using SyncCallback = std::unique_ptr<wl_callback, FunctionPointerDestructor<WaylandProtocol::wlCallbackDestroy>>;
+
     struct NativeKeyboardFocus
     {
         NativeKeyboardFocus (wl_surface* surfaceIn, WaylandInputHandlerListener& listenerIn)
@@ -490,6 +492,9 @@ private:
     void onPointerButton (uint32_t serial, uint32_t time, uint32_t button, uint32_t buttonState);
     void onPointerAxis (uint32_t time, uint32_t axis, int32_t value);
     void onPointerFrame();
+    void releasePressWithoutFocus (int buttonFlag, uint32_t time);
+    void handlePointerLeaveSyncDone (wl_callback*);
+    bool mayClearHeldMouseButtons() const;
     void dispatchPointerMotion (int64 time);
     void lockedPointerMoved (Point<float> delta) override;
     void handleAsyncUpdate() override;
@@ -500,6 +505,7 @@ private:
     void handleFocusLossSyncDone (wl_callback*);
     void updatePeerFocus();
     void scheduleFocusUpdate();
+    SyncCallback requestSync (const wl_callback_listener&);
     void setPeerFocusListener (WaylandInputHandlerListener*);
     void rememberKeyboardFocus (WaylandInputHandlerListener&);
     bool sharesKeyboardFocus (const WaylandInputHandlerListener&) const;
@@ -528,6 +534,7 @@ private:
 
     //==============================================================================
     static const wl_pointer_listener pointerListener;
+    static const wl_callback_listener pointerLeaveSyncListener;
     static const wl_keyboard_listener keyboardListener;
     static const wl_callback_listener focusLossSyncListener;
     static const wl_touch_listener touchListener;
@@ -541,13 +548,18 @@ private:
 
     std::vector<SurfaceListener> surfaceListeners;
     std::optional<PointerFocus> pointerFocus;
+
+    // True while the pointer is over one of this client's surfaces, with or without a listener.
+    bool pointerIsInside = false;
+    SyncCallback pointerLeaveSync;
+
     std::optional<NativeKeyboardFocus> nativeKeyboardFocus;
 
     // An embedded window's peer may have focus while its toplevel or a menu has native focus.
     WaylandInputHandlerListener* peerFocusListener = nullptr;
 
     // Wait for queued keyboard enter events before treating a keyboard leave as a loss of peer focus.
-    std::unique_ptr<wl_callback, FunctionPointerDestructor<WaylandProtocol::wlCallbackDestroy>> focusLossSync;
+    SyncCallback focusLossSync;
 
     // Restored after nested callbacks so popup creation sees the event that caused it.
     std::optional<WaylandPopupTrigger> currentTrigger;

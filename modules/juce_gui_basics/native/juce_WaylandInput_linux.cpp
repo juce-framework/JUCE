@@ -809,6 +809,8 @@ void WaylandInputHandler::unbindPointer()
     externalDragEnded();
     pointer.reset();
     pointerFocus.reset();
+    pointerLeaveSync.reset();
+    pointerIsInside = false;
     dragState = std::monostate{};
     LinuxInputState::get().pointerLeft (LinuxInputBackend::wayland);
 }
@@ -876,6 +878,7 @@ void WaylandInputHandler::surfaceUnmapped (wl_surface* surface)
 void WaylandInputHandler::onPointerEnter (uint32_t serial, wl_surface* surface, int32_t surfaceX, int32_t surfaceY)
 {
     LinuxInputState::get().pointerEntered (LinuxInputBackend::wayland);
+    pointerIsInside = true;
     pointerFocus.reset();
 
     if (auto* listener = findListenerForSurface (surface))
@@ -890,19 +893,47 @@ void WaylandInputHandler::onPointerEnter (uint32_t serial, wl_surface* surface, 
 
 void WaylandInputHandler::onPointerLeave()
 {
-    // A leave during a held press means the compositor moved the grab elsewhere, so the release
-    // may never arrive. Popup grabs and external drags release their held button themselves.
-    if (activePopupGrabs == 0 && ! std::holds_alternative<ExternalDrag> (dragState)
-        && ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown()
-        && LinuxInputState::get().mayUpdatePointerState (LinuxInputBackend::wayland))
-    {
-        dragState = std::monostate{};
-        ModifierKeys::currentModifiers = ModifierKeys::getCurrentModifiers().withoutMouseButtons();
-    }
+    pointerIsInside = false;
+
+    // Since version 50, Mutter moves the pointer focus between the surfaces of a window while a
+    // button is held. The enter that goes with such a leave has arrived by the time a sync
+    // completes.
+    if (mayClearHeldMouseButtons())
+        pointerLeaveSync = requestSync (pointerLeaveSyncListener);
 
     // Mirror X11 LeaveNotify: a final move at the last position lets JUCE update hover.
     dispatchPointerMotion (getEventTimeMs (lastPointerTimeMs));
     pointerFocus.reset();
+}
+
+// Popup grabs and external drags release their held button themselves.
+bool WaylandInputHandler::mayClearHeldMouseButtons() const
+{
+    return activePopupGrabs == 0 && ! std::holds_alternative<ExternalDrag> (dragState)
+        && ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown()
+        && LinuxInputState::get().mayUpdatePointerState (LinuxInputBackend::wayland);
+}
+
+void WaylandInputHandler::handlePointerLeaveSyncDone (wl_callback* callback)
+{
+    if (callback != pointerLeaveSync.get())
+        return;
+
+    pointerLeaveSync.reset();
+
+    if (pointerIsInside || ! mayClearHeldMouseButtons())
+        return;
+
+    // The pointer left during a held press and entered none of this client's surfaces, which
+    // means that the compositor moved the grab elsewhere, so the release may never arrive.
+    const auto* press = std::get_if<DragCandidate> (&dragState);
+    auto* listener = press != nullptr && press->mouseButtonFlag != 0 ? findListenerForSurface (press->surface) : nullptr;
+    dragState = std::monostate{};
+    ModifierKeys::currentModifiers = ModifierKeys::getCurrentModifiers().withoutMouseButtons();
+
+    // A move with no button held ends the drag.
+    if (listener != nullptr)
+        listener->pointerMoved (listener->convertGlobalToPointerPosition (lastPointerGlobalPos), getEventTimeMs (lastPointerTimeMs));
 }
 
 void WaylandInputHandler::onPointerMotion (uint32_t time, int32_t surfaceX, int32_t surfaceY)
@@ -921,16 +952,22 @@ void WaylandInputHandler::onPointerMotion (uint32_t time, int32_t surfaceX, int3
 
 void WaylandInputHandler::onPointerButton (uint32_t serial, uint32_t time, uint32_t button, uint32_t buttonState)
 {
-    if (! pointerFocus.has_value())
-        return;
-
     const auto flag = mouseButtonFlagFor (button);
 
     if (flag == 0)
         return;
 
-    lastPointerTimeMs = time;
     const bool pressed = buttonState == WaylandProtocol::wlPointerButtonStatePressed;
+
+    if (! pointerFocus.has_value())
+    {
+        if (! pressed)
+            releasePressWithoutFocus (flag, time);
+
+        return;
+    }
+
+    lastPointerTimeMs = time;
     const auto previousModifiers = ModifierKeys::getCurrentModifiers();
 
     ModifierKeys::currentModifiers = pressed ? previousModifiers.withFlags (flag)
@@ -962,6 +999,30 @@ void WaylandInputHandler::onPointerButton (uint32_t serial, uint32_t time, uint3
         retainCurrentPressForPopup (PressDevice::pointer);
 
     pointerFocus->listener.pointerButton (lastPointerPos, pressed, getEventTimeMs (time));
+}
+
+// A press may be released while the pointer is over a surface that has no listener, such as a
+// window decoration.
+void WaylandInputHandler::releasePressWithoutFocus (int buttonFlag, uint32_t time)
+{
+    const auto* press = std::get_if<DragCandidate> (&dragState);
+
+    if (press == nullptr || press->mouseButtonFlag == 0)
+        return;
+
+    auto* listener = findListenerForSurface (press->surface);
+
+    if (listener == nullptr)
+        return;
+
+    lastPointerTimeMs = time;
+    ModifierKeys::currentModifiers = ModifierKeys::getCurrentModifiers().withoutFlags (buttonFlag);
+
+    if (! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+        dragState = std::monostate{};
+
+    const ScopedValueSetter triggerScope { currentTrigger, std::optional<WaylandPopupTrigger>{} };
+    listener->pointerButton (listener->convertGlobalToPointerPosition (lastPointerGlobalPos), false, getEventTimeMs (time));
 }
 
 void WaylandInputHandler::onPointerAxis (uint32_t time, uint32_t axis, int32_t value)
@@ -1120,13 +1181,22 @@ void WaylandInputHandler::onKeyboardLeave (wl_surface* surface)
 
 void WaylandInputHandler::scheduleFocusUpdate()
 {
-    if (auto* display = delegate.getDisplay())
-    {
-        focusLossSync.reset (WaylandProtocol::wlDisplaySync (display));
+    focusLossSync = requestSync (focusLossSyncListener);
+}
 
-        if (focusLossSync != nullptr)
-            WaylandProtocol::wlCallbackAddListener (focusLossSync.get(), &focusLossSyncListener, this);
-    }
+WaylandInputHandler::SyncCallback WaylandInputHandler::requestSync (const wl_callback_listener& listener)
+{
+    auto* display = delegate.getDisplay();
+
+    if (display == nullptr)
+        return {};
+
+    SyncCallback sync { WaylandProtocol::wlDisplaySync (display) };
+
+    if (sync != nullptr)
+        WaylandProtocol::wlCallbackAddListener (sync.get(), &listener, this);
+
+    return sync;
 }
 
 void WaylandInputHandler::handleFocusLossSyncDone (wl_callback* callback)
@@ -1493,6 +1563,14 @@ const wl_pointer_listener WaylandInputHandler::pointerListener
     }
 };
 
+const wl_callback_listener WaylandInputHandler::pointerLeaveSyncListener
+{
+    [] (void* data, wl_callback* callback, uint32_t)
+    {
+        static_cast<WaylandInputHandler*> (data)->handlePointerLeaveSyncDone (callback);
+    }
+};
+
 const wl_callback_listener WaylandInputHandler::focusLossSyncListener
 {
     [] (void* data, wl_callback* callback, uint32_t)
@@ -1689,8 +1767,9 @@ struct TestInputListener final : WaylandInputHandlerListener
         pointerPosition = position;
         NullCheckedInvocation::invoke (onPointerMoved);
     }
-    void pointerButton (Point<float>, bool pressed, int64) override
+    void pointerButton (Point<float> position, bool pressed, int64) override
     {
+        pointerButtonPosition = position;
         ++pointerButtonCalls;
         lastPointerButtonWasPressed = pressed;
         NullCheckedInvocation::invoke (onPointerButton);
@@ -1719,6 +1798,7 @@ struct TestInputListener final : WaylandInputHandlerListener
     std::optional<WaylandPopupParentCandidate> candidate;
     std::function<void()> onPointerButton, onPointerMoved, onSurfaceCommitted;
     Point<float> surfacePosition, pointerPosition;
+    Point<float> pointerButtonPosition;
     int keyStateChanges = 0, keyPresses = 0;
     int pointerButtonCalls = 0;
     bool lastPointerButtonWasPressed = false;
@@ -1786,6 +1866,7 @@ public:
             handler.onPointerEnter (1, surface, 0, 0);
             handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
             handler.onPointerLeave();
+            handler.handlePointerLeaveSyncDone (nullptr);
             handler.surfaceUnmapped (surface);
 
             expect (handler.findListenerForSurface (surface) == &listener);
@@ -1821,7 +1902,7 @@ public:
             expect (LinuxInputState::get().mayUpdatePointerState (LinuxInputBackend::x11));
         });
 
-        testCase ("Leaving a Wayland surface without a popup or external drag clears its held mouse button", [&]
+        testCase ("A held mouse button is cleared when the pointer leaves a surface and enters no other", [&]
         {
             const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
             const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
@@ -1834,7 +1915,124 @@ public:
             handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
             handler.onPointerLeave();
 
+            expect (ModifierKeys::getCurrentModifiers().isLeftButtonDown());
+
+            auto numMovesWithoutButton = 0;
+            listener.onPointerMoved = [&] { numMovesWithoutButton += ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown() ? 0 : 1; };
+
+            // The delegate has no compositor connection, so no sync was requested and this stands in for its end.
+            handler.handlePointerLeaveSyncDone (nullptr);
+
             expect (! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown());
+            expect (! handler.getHeldPressSerial (surface).has_value());
+            expectEquals (numMovesWithoutButton, 1);
+        });
+
+        testCase ("A held press continues while the pointer crosses a surface that has no listener", [&]
+        {
+            const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
+            const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
+            TestInputDelegate delegate;
+            TestInputListener listener;
+            WaylandInputHandler handler { delegate };
+            auto* surface = fakeHandle<wl_surface> (1);
+            auto* decoration = fakeHandle<wl_surface> (2);
+            const Point reentryPosition { 100.0f, 0.0f };
+            handler.addListener (surface, listener);
+            handler.onPointerEnter (1, surface, 0, 0);
+            handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
+            handler.onPointerLeave();
+            handler.onPointerEnter (3, decoration, 256, 256);
+            handler.handlePointerLeaveSyncDone (nullptr);
+
+            expect (ModifierKeys::getCurrentModifiers().isLeftButtonDown());
+            expect (handler.getHeldPressSerial (surface) == std::optional<uint32_t> { 2 });
+
+            handler.onPointerLeave();
+            handler.onPointerEnter (4, surface, WaylandProtocol::floatToFixed (reentryPosition.x), WaylandProtocol::floatToFixed (reentryPosition.y));
+            handler.handlePointerLeaveSyncDone (nullptr);
+
+            expect (listener.pointerPosition == reentryPosition);
+            expect (ModifierKeys::getCurrentModifiers().isLeftButtonDown());
+
+            handler.onPointerButton (5, 30, btnLeft, WaylandProtocol::wlPointerButtonStateReleased);
+            expect (! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown());
+            expectEquals (listener.pointerButtonCalls, 2);
+        });
+
+        testCase ("A press that is released over a surface that has no listener is released on the surface that was pressed", [&]
+        {
+            const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
+            const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
+            TestInputDelegate delegate;
+            TestInputListener listener;
+            WaylandInputHandler handler { delegate };
+            auto* surface = fakeHandle<wl_surface> (1);
+            auto* decoration = fakeHandle<wl_surface> (2);
+            const Point pressPosition { 30.0f, 40.0f };
+            listener.surfacePosition = { 100.0f, 200.0f };
+            handler.addListener (surface, listener);
+            handler.onPointerEnter (1, surface, WaylandProtocol::floatToFixed (pressPosition.x), WaylandProtocol::floatToFixed (pressPosition.y));
+            handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
+            handler.onPointerLeave();
+            handler.onPointerEnter (3, decoration, 256, 256);
+            handler.onPointerMotion (20, 512, 512);
+            handler.onPointerButton (4, 30, btnLeft, WaylandProtocol::wlPointerButtonStateReleased);
+
+            expectEquals (listener.pointerButtonCalls, 2);
+            expect (! listener.lastPointerButtonWasPressed);
+            expect (listener.pointerButtonPosition == pressPosition);
+            expect (! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown());
+            expect (! handler.getHeldPressSerial (surface).has_value());
+        });
+
+        testCase ("A held mouse button is cleared when the pointer is taken away from a surface that has no listener", [&]
+        {
+            const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
+            const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
+            TestInputDelegate delegate;
+            TestInputListener listener;
+            WaylandInputHandler handler { delegate };
+            auto* surface = fakeHandle<wl_surface> (1);
+            auto* decoration = fakeHandle<wl_surface> (2);
+            handler.addListener (surface, listener);
+            handler.onPointerEnter (1, surface, 0, 0);
+            handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
+            handler.onPointerLeave();
+            handler.onPointerEnter (3, decoration, 256, 256);
+            handler.onPointerLeave();
+            handler.handlePointerLeaveSyncDone (nullptr);
+
+            expect (! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown());
+            expect (! handler.getHeldPressSerial (surface).has_value());
+        });
+
+        testCase ("A held press continues on another listener's surface", [&]
+        {
+            const ScopedValueSetter modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
+            const ScopedValueSetter inputStateScope { LinuxInputState::get(), LinuxInputState{} };
+            TestInputDelegate delegate;
+            TestInputListener pressedListener, otherListener;
+            WaylandInputHandler handler { delegate };
+            auto* pressedSurface = fakeHandle<wl_surface> (1);
+            auto* otherSurface = fakeHandle<wl_surface> (2);
+            handler.addListener (pressedSurface, pressedListener);
+            handler.addListener (otherSurface, otherListener);
+            handler.onPointerEnter (1, pressedSurface, 0, 0);
+            handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
+            handler.onPointerLeave();
+            handler.onPointerEnter (3, otherSurface, 256, 256);
+            handler.handlePointerLeaveSyncDone (nullptr);
+
+            expect (ModifierKeys::getCurrentModifiers().isLeftButtonDown());
+            expect (otherListener.pointerPosition == Point { 1.0f, 1.0f });
+
+            handler.onPointerButton (4, 20, btnLeft, WaylandProtocol::wlPointerButtonStateReleased);
+
+            expectEquals (otherListener.pointerButtonCalls, 1);
+            expectEquals (pressedListener.pointerButtonCalls, 1);
+            expect (! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown());
+            expect (! handler.getHeldPressSerial (pressedSurface).has_value());
         });
 
         testCase ("A pointer leave during a popup grab preserves the held mouse button", [&]
@@ -1851,6 +2049,7 @@ public:
             handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
             handler.popupGrabStarted (surface, dismissTarget);
             handler.onPointerLeave();
+            handler.handlePointerLeaveSyncDone (nullptr);
 
             expect (ModifierKeys::getCurrentModifiers().isLeftButtonDown());
             expect (! LinuxInputState::get().mayUpdatePointerState (LinuxInputBackend::x11));
@@ -1870,6 +2069,7 @@ public:
             handler.onPointerButton (2, 10, btnLeft, WaylandProtocol::wlPointerButtonStatePressed);
             handler.externalDragStarted (surface);
             handler.onPointerLeave();
+            handler.handlePointerLeaveSyncDone (nullptr);
 
             expect (handler.getExternalDragCursorTarget().has_value());
             expect (ModifierKeys::getCurrentModifiers().isLeftButtonDown());
