@@ -327,9 +327,18 @@ Point<float> MouseInputSource::getCurrentRawMousePosition()
 
 void MouseInputSource::setRawMousePosition (Point<float> newPosition)
 {
-    // Compositor support for wp_pointer_warp_v1 is currently spotty.
     if (getPointerBackend() == LinuxInputBackend::wayland)
+    {
+        auto* waylandWindowSystem = WaylandWindowSystem::getInstance();
+
+        // Only a locked pointer can be moved, and unbounded mouse movement may move the pointer
+        // before it hides the cursor.
+        if (Desktop::getInstance().getMainMouseSource().isUnboundedMouseMovementEnabled())
+            waylandWindowSystem->setPointerLocked (true);
+
+        waylandWindowSystem->setMousePosition (newPosition);
         return;
+    }
 
     auto* windowSystem = XWindowSystem::getInstance();
     windowSystem->setMousePosition (windowSystem->logicalToPhysical (detail::ScalingHelpers::unscaledScreenPosToScaled (newPosition)));
@@ -351,12 +360,27 @@ public:
             return;
 
         if (isWaylandComponentPeer (peer))
+        {
             WaylandMouseCursor::showInWindow (handle != nullptr ? &handle->getCursor (handle->waylandCursor) : nullptr, *peer);
+
+            // Unbounded mouse movement hides the cursor for as long as the pointer may go beyond
+            // the screen, which a Wayland pointer can only do while it is locked.
+            WaylandWindowSystem::getInstance()->setPointerLocked (handle != nullptr && handle->hidesCursor()
+                                                                   && Desktop::getInstance().getMainMouseSource().isUnboundedMouseMovementEnabled());
+        }
         else
+        {
             X11MouseCursor::showInWindow (handle != nullptr ? &handle->getCursor (handle->x11Cursor) : nullptr, *peer);
+        }
     }
 
 private:
+    bool hidesCursor() const
+    {
+        const auto* type = std::get_if<MouseCursor::StandardCursorType> (&cursorInfo);
+        return type != nullptr && *type == MouseCursor::NoCursor;
+    }
+
     template <typename CursorType>
     CursorType& getCursor (std::optional<CursorType>& cursor)
     {

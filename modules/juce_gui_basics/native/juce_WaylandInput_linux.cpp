@@ -882,7 +882,7 @@ void WaylandInputHandler::onPointerEnter (uint32_t serial, wl_surface* surface, 
         pointerFocus.emplace (surface, *listener, serial);
 
     lastPointerPos = WaylandProtocol::fixedToPoint (surfaceX, surfaceY);
-    dispatchPointerMotion();
+    dispatchPointerMotion (getEventTimeMs (lastPointerTimeMs));
 
     if (pointerFocus.has_value())
         pointerFocus->listener.pointerEntered();
@@ -901,15 +901,22 @@ void WaylandInputHandler::onPointerLeave()
     }
 
     // Mirror X11 LeaveNotify: a final move at the last position lets JUCE update hover.
-    dispatchPointerMotion();
+    dispatchPointerMotion (getEventTimeMs (lastPointerTimeMs));
     pointerFocus.reset();
 }
 
 void WaylandInputHandler::onPointerMotion (uint32_t time, int32_t surfaceX, int32_t surfaceY)
 {
     lastPointerTimeMs = time;
+
+    // The compositor keeps sending positions until a lock takes effect, which it may never do if
+    // the pointer is outside the surface. The same movement also arrives through
+    // lockedPointerMoved(), so these positions would apply it twice.
+    if (pointerFocus.has_value() && pointerFocus->lock != nullptr)
+        return;
+
     lastPointerPos = WaylandProtocol::fixedToPoint (surfaceX, surfaceY);
-    dispatchPointerMotion();
+    dispatchPointerMotion (getEventTimeMs (lastPointerTimeMs));
 }
 
 void WaylandInputHandler::onPointerButton (uint32_t serial, uint32_t time, uint32_t button, uint32_t buttonState)
@@ -976,13 +983,70 @@ void WaylandInputHandler::onPointerFrame()
             pointerFocus->listener.pointerWheel (lastPointerPos, *wheel, getEventTimeMs (lastPointerTimeMs));
 }
 
-void WaylandInputHandler::dispatchPointerMotion()
+void WaylandInputHandler::dispatchPointerMotion (int64 time)
 {
     if (pointerFocus.has_value())
     {
         lastPointerGlobalPos = pointerFocus->listener.convertPointerPositionToGlobal (lastPointerPos);
-        pointerFocus->listener.pointerMoved (lastPointerPos, getEventTimeMs (lastPointerTimeMs));
+        pointerFocus->listener.pointerMoved (lastPointerPos, time);
     }
+}
+
+//==============================================================================
+void WaylandInputHandler::setPointerLocked (bool shouldBeLocked)
+{
+    if (! pointerFocus.has_value())
+        return;
+
+    if (shouldBeLocked)
+    {
+        cancelPendingUpdate();
+
+        if (pointerFocus->lock == nullptr)
+        {
+            pointerFocus->lock = delegate.lockPointer (pointer.get(), pointerFocus->surface, *this);
+
+            if (pointerFocus->lock != nullptr)
+                delegate.flush();
+        }
+    }
+    else if (pointerFocus->lock != nullptr)
+    {
+        // The pointer's position may be set straight after it has been unlocked, so the lock is
+        // kept until that has had a chance to happen.
+        triggerAsyncUpdate();
+    }
+}
+
+void WaylandInputHandler::handleAsyncUpdate()
+{
+    if (! pointerFocus.has_value() || pointerFocus->lock == nullptr)
+        return;
+
+    pointerFocus->lock->setPositionAfterLock (lastPointerPos);
+    pointerFocus->listener.commitSurface();
+    pointerFocus->lock.reset();
+    delegate.flush();
+
+    // Not every compositor reports the position that it puts the pointer at.
+    dispatchPointerMotion (Time::currentTimeMillis());
+}
+
+void WaylandInputHandler::setMousePosition (Point<float> globalPosition)
+{
+    // Compositor support for wp_pointer_warp_v1 is currently spotty, so a pointer that isn't
+    // locked can't be moved.
+    if (! pointerFocus.has_value() || pointerFocus->lock == nullptr)
+        return;
+
+    lastPointerPos = pointerFocus->listener.convertGlobalToPointerPosition (globalPosition);
+    lastPointerGlobalPos = globalPosition;
+}
+
+void WaylandInputHandler::lockedPointerMoved (Point<float> delta)
+{
+    lastPointerPos += delta;
+    dispatchPointerMotion (Time::currentTimeMillis());
 }
 
 //==============================================================================
@@ -1576,10 +1640,38 @@ static WaylandPopupGrabSerialTests waylandPopupGrabSerialTests;
 
 struct TestInputDelegate final : WaylandInputHandlerDelegate
 {
+    struct PointerLock final : WaylandPointerLock
+    {
+        explicit PointerLock (TestInputDelegate& ownerIn)
+            : owner (ownerIn)
+        {
+            ++owner.numPointerLocks;
+            ++owner.numPointerLocksCreated;
+        }
+
+        ~PointerLock() override { --owner.numPointerLocks; }
+
+        void setPositionAfterLock (Point<float> position) override { owner.positionAfterPointerLock = position; }
+
+        TestInputDelegate& owner;
+    };
+
     void inputSerialReceived (uint32_t serial) override { latestInputSerial = serial; }
     wl_display* getDisplay() const override { return nullptr; }
+    void flush() override { ++numFlushes; }
+
+    std::unique_ptr<WaylandPointerLock> lockPointer (wl_pointer*, wl_surface*, WaylandPointerLock::Delegate&) override
+    {
+        if (! canLockPointer)
+            return nullptr;
+
+        return std::make_unique<PointerLock> (*this);
+    }
 
     std::optional<uint32_t> latestInputSerial;
+    bool canLockPointer = true;
+    int numPointerLocks = 0, numPointerLocksCreated = 0, numFlushes = 0;
+    std::optional<Point<float>> positionAfterPointerLock;
 };
 
 struct TestInputListener final : WaylandInputHandlerListener
@@ -1592,7 +1684,11 @@ struct TestInputListener final : WaylandInputHandlerListener
     }
     void modifierKeysChanged() override { NullCheckedInvocation::invoke (onModifierKeysChanged); }
     void pointerEntered() override {}
-    void pointerMoved (Point<float>, int64) override { NullCheckedInvocation::invoke (onPointerMoved); }
+    void pointerMoved (Point<float> position, int64) override
+    {
+        pointerPosition = position;
+        NullCheckedInvocation::invoke (onPointerMoved);
+    }
     void pointerButton (Point<float>, bool pressed, int64) override
     {
         ++pointerButtonCalls;
@@ -1600,8 +1696,10 @@ struct TestInputListener final : WaylandInputHandlerListener
         NullCheckedInvocation::invoke (onPointerButton);
     }
     void pointerWheel (Point<float>, const MouseWheelDetails&, int64) override {}
-    Point<float> convertPointerPositionToGlobal (Point<float> position) override { return position; }
+    Point<float> convertPointerPositionToGlobal (Point<float> position) override { return position + surfacePosition; }
+    Point<float> convertGlobalToPointerPosition (Point<float> position) override { return position - surfacePosition; }
     int getPointerCursorScale() const override { return 1; }
+    void commitSurface() override { NullCheckedInvocation::invoke (onSurfaceCommitted); }
     void touchEvent (int, Point<float>, ModifierKeys, int64) override {}
     bool canReceiveKeyboardFocus() const override { return visible && ! ignoresKeys; }
     wl_surface* getKeyEventFallbackSurface() const override { return keyEventFallbackSurface; }
@@ -1619,7 +1717,8 @@ struct TestInputListener final : WaylandInputHandlerListener
     int focusGains = 0, focusLosses = 0;
     std::function<void()> onFocusLost, onModifierKeysChanged;
     std::optional<WaylandPopupParentCandidate> candidate;
-    std::function<void()> onPointerButton, onPointerMoved;
+    std::function<void()> onPointerButton, onPointerMoved, onSurfaceCommitted;
+    Point<float> surfacePosition, pointerPosition;
     int keyStateChanges = 0, keyPresses = 0;
     int pointerButtonCalls = 0;
     bool lastPointerButtonWasPressed = false;
@@ -1960,6 +2059,195 @@ public:
 };
 
 static WaylandInputHandlerDragTests waylandInputHandlerDragTests;
+
+//==============================================================================
+class WaylandInputHandlerPointerLockTests final : public UnitTest
+{
+public:
+    WaylandInputHandlerPointerLockTests()
+        : UnitTest ("WaylandInputHandler pointer lock", UnitTestCategories::gui) {}
+
+    void runTest() override
+    {
+        ScopedJuceInitialiser_GUI libraryInitialiser;
+
+        testCase ("A locked pointer is moved by the movement that is reported to its lock", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.setPointerLocked (true);
+            expectEquals (fixture.delegate.numPointerLocksCreated, 1);
+            expectEquals (fixture.delegate.numPointerLocks, 1);
+            expectEquals (fixture.delegate.numFlushes, 1);
+
+            fixture.handler.lockedPointerMoved (movement);
+            expect (fixture.listener.pointerPosition == entryPosition + movement);
+
+            // The compositor can send positions before the lock takes effect.
+            reportPosition (fixture, reportedPosition);
+            fixture.handler.lockedPointerMoved (movement);
+            expect (fixture.listener.pointerPosition == entryPosition + movement + movement);
+            expect (fixture.handler.getCurrentMousePosition() == surfacePosition + entryPosition + movement + movement);
+        });
+
+        testCase ("Movement continues from a position that is set while the pointer is locked", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+
+            auto numMoves = 0;
+            fixture.listener.onPointerMoved = [&] { ++numMoves; };
+            fixture.handler.setMousePosition (surfacePosition + newPosition);
+
+            expectEquals (numMoves, 0);
+            expect (fixture.handler.getCurrentMousePosition() == surfacePosition + newPosition);
+
+            fixture.handler.lockedPointerMoved (movement);
+            expect (fixture.listener.pointerPosition == newPosition + movement);
+        });
+
+        testCase ("The position of a pointer that isn't locked can't be set", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setMousePosition (surfacePosition + newPosition);
+            expect (fixture.handler.getCurrentMousePosition() == surfacePosition + entryPosition);
+
+            fixture.delegate.canLockPointer = false;
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.setMousePosition (surfacePosition + newPosition);
+            expect (fixture.handler.getCurrentMousePosition() == surfacePosition + entryPosition);
+            expectEquals (fixture.delegate.numFlushes, 0);
+
+            reportPosition (fixture, reportedPosition);
+            expect (fixture.listener.pointerPosition == reportedPosition);
+        });
+
+        testCase ("Unlocking the pointer puts it at the position it has moved to", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.lockedPointerMoved (movement);
+
+            std::optional<Point<float>> committedPosition;
+            fixture.listener.onSurfaceCommitted = [&]
+            {
+                expectEquals (fixture.delegate.numPointerLocks, 1);
+                committedPosition = fixture.delegate.positionAfterPointerLock;
+            };
+
+            const auto numFlushesWhileLocked = fixture.delegate.numFlushes;
+            fixture.handler.setPointerLocked (false);
+            fixture.handler.lockedPointerMoved (movement);
+            fixture.handler.handleUpdateNowIfNeeded();
+
+            expect (committedPosition == entryPosition + movement + movement);
+            expectEquals (fixture.delegate.numPointerLocks, 0);
+            expectEquals (fixture.delegate.numFlushes, numFlushesWhileLocked + 1);
+
+            reportPosition (fixture, reportedPosition);
+            expect (fixture.listener.pointerPosition == reportedPosition);
+        });
+
+        testCase ("A position that is set straight after unlocking the pointer is where it is put", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.setPointerLocked (false);
+            fixture.handler.setMousePosition (surfacePosition + newPosition);
+            fixture.handler.handleUpdateNowIfNeeded();
+
+            expect (fixture.delegate.positionAfterPointerLock == newPosition);
+            expect (fixture.listener.pointerPosition == newPosition);
+            expectEquals (fixture.delegate.numPointerLocks, 0);
+        });
+
+        testCase ("Locking the pointer again before it has been unlocked keeps its lock", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.setPointerLocked (false);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.handleUpdateNowIfNeeded();
+
+            expectEquals (fixture.delegate.numPointerLocks, 1);
+            expectEquals (fixture.delegate.numPointerLocksCreated, 1);
+            expect (! fixture.delegate.positionAfterPointerLock.has_value());
+        });
+
+        testCase ("A lock ends when the pointer leaves its surface", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.onPointerLeave();
+            expectEquals (fixture.delegate.numPointerLocks, 0);
+
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.removeListener (fixture.listener);
+            expectEquals (fixture.delegate.numPointerLocks, 0);
+            expect (! fixture.delegate.positionAfterPointerLock.has_value());
+        });
+
+        testCase ("An unlock that is still pending when the pointer leaves doesn't affect the surface it enters next", [&]
+        {
+            Fixture fixture;
+            enterSurface (fixture);
+            fixture.handler.setPointerLocked (true);
+            fixture.handler.setPointerLocked (false);
+            fixture.handler.onPointerLeave();
+
+            auto numCommits = 0;
+            fixture.listener.onSurfaceCommitted = [&] { ++numCommits; };
+            enterSurface (fixture);
+            fixture.handler.handleUpdateNowIfNeeded();
+
+            expectEquals (numCommits, 0);
+            expect (! fixture.delegate.positionAfterPointerLock.has_value());
+        });
+    }
+
+private:
+    struct Fixture
+    {
+        Fixture()
+        {
+            listener.surfacePosition = surfacePosition;
+            handler.addListener (surface, listener);
+        }
+
+        const ScopedValueSetter<ModifierKeys> modifierScope { ModifierKeys::currentModifiers, ModifierKeys{} };
+        const ScopedValueSetter<LinuxInputState> inputStateScope { LinuxInputState::get(), LinuxInputState{} };
+        TestInputDelegate delegate;
+        TestInputListener listener;
+        WaylandInputHandler handler { delegate };
+        wl_surface* surface = fakeHandle<wl_surface> (1);
+    };
+
+    static void enterSurface (Fixture& fixture)
+    {
+        fixture.handler.onPointerEnter (1, fixture.surface, WaylandProtocol::floatToFixed (entryPosition.x), WaylandProtocol::floatToFixed (entryPosition.y));
+    }
+
+    static void reportPosition (Fixture& fixture, Point<float> position)
+    {
+        fixture.handler.onPointerMotion (10, WaylandProtocol::floatToFixed (position.x), WaylandProtocol::floatToFixed (position.y));
+    }
+
+    static constexpr Point surfacePosition { 1000.0f, 2000.0f };
+    static constexpr Point entryPosition { 10.0f, 20.0f };
+    static constexpr Point movement { 5.0f, -3.0f };
+    static constexpr Point newPosition { 200.0f, 300.0f };
+    static constexpr Point reportedPosition { 100.0f, 100.0f };
+};
+
+static WaylandInputHandlerPointerLockTests waylandInputHandlerPointerLockTests;
 
 //==============================================================================
 class WaylandInputHandlerFocusTests final : public UnitTest

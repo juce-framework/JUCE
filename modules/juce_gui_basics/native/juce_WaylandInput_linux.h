@@ -41,12 +41,38 @@ struct xkb_keymap;
 struct xkb_state;
 
 //==============================================================================
+/*
+    Asks the compositor to keep the pointer at one position of a surface until this is destroyed.
+    The compositor may apply the lock late or not at all, but the pointer's movement is reported
+    to the delegate from the moment this exists.
+*/
+struct WaylandPointerLock
+{
+    struct Delegate
+    {
+        virtual ~Delegate() = default;
+
+        virtual void lockedPointerMoved (Point<float> delta) = 0;
+    };
+
+    virtual ~WaylandPointerLock() = default;
+
+    // Asks the compositor to put the pointer at this position of the surface when the lock ends.
+    // The request is part of the surface's state, so it needs a commit to take effect.
+    virtual void setPositionAfterLock (Point<float> surfacePosition) = 0;
+};
+
+//==============================================================================
 struct WaylandInputHandlerDelegate
 {
     virtual ~WaylandInputHandlerDelegate() = default;
 
     virtual void inputSerialReceived (uint32_t serial) = 0;
     virtual wl_display* getDisplay() const = 0;
+    virtual void flush() = 0;
+
+    // Returns null if the compositor can't lock the pointer.
+    virtual std::unique_ptr<WaylandPointerLock> lockPointer (wl_pointer*, wl_surface*, WaylandPointerLock::Delegate&) = 0;
 };
 
 //==============================================================================
@@ -70,7 +96,9 @@ struct WaylandInputHandlerListener : WaylandPopupParentListener
     virtual void pointerButton (Point<float> position, bool pressed, int64 time) = 0;
     virtual void pointerWheel (Point<float> position, const MouseWheelDetails& wheel, int64 time) = 0;
     virtual Point<float> convertPointerPositionToGlobal (Point<float> position) = 0;
+    virtual Point<float> convertGlobalToPointerPosition (Point<float> position) = 0;
     virtual int getPointerCursorScale() const = 0;
+    virtual void commitSurface() = 0;
 
     virtual void touchEvent (int touchIndex, Point<float> position, ModifierKeys mods, int64 time) = 0;
 
@@ -237,7 +265,9 @@ private:
     scan of the global peer list.
 */
 class WaylandInputHandler final : private Timer,
-                                  private WaylandTouchQueue::Dispatcher
+                                  private AsyncUpdater,
+                                  private WaylandTouchQueue::Dispatcher,
+                                  private WaylandPointerLock::Delegate
 {
 public:
     struct InputEventSerial
@@ -281,8 +311,14 @@ public:
     void popupGrabEnded (wl_surface* toplevelSurface);
 
     // Wayland has no global pointer position. This is the last position reported over one
-    // of our surfaces (and the origin before any pointer event arrives).
+    // of our surfaces, or the position that a locked pointer has been moved or set to (and the
+    // origin before any pointer event arrives).
     Point<float> getCurrentMousePosition() const noexcept { return lastPointerGlobalPos; }
+
+    // While the pointer is locked the cursor stays where it is, and the position that listeners
+    // are given follows the pointer's movement without being limited by the screen.
+    void setPointerLocked (bool shouldBeLocked);
+    void setMousePosition (Point<float> globalPosition);
 
     bool isPointerBound() const noexcept    { return pointer != nullptr; }
     bool isKeyboardBound() const noexcept   { return keyboard != nullptr; }
@@ -390,6 +426,7 @@ private:
         wl_surface* surface;
         WaylandInputHandlerListener& listener;
         uint32_t serial;
+        std::unique_ptr<WaylandPointerLock> lock;
     };
 
     struct NativeKeyboardFocus
@@ -453,7 +490,9 @@ private:
     void onPointerButton (uint32_t serial, uint32_t time, uint32_t button, uint32_t buttonState);
     void onPointerAxis (uint32_t time, uint32_t axis, int32_t value);
     void onPointerFrame();
-    void dispatchPointerMotion();
+    void dispatchPointerMotion (int64 time);
+    void lockedPointerMoved (Point<float> delta) override;
+    void handleAsyncUpdate() override;
 
     void onKeymap (uint32_t format, int fd, uint32_t size);
     void onKeyboardEnter (wl_surface* surface, Span<const uint32_t> keys);
@@ -534,6 +573,7 @@ private:
 
    #if JUCE_UNIT_TESTS
     friend class WaylandInputHandlerDragTests;
+    friend class WaylandInputHandlerPointerLockTests;
     friend class WaylandPopupContextTests;
     friend class WaylandHeldKeyTests;
     friend class WaylandInputHandlerFocusTests;

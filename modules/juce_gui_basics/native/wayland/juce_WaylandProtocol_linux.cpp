@@ -47,6 +47,8 @@
 //   https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/staging/alpha-modifier/alpha-modifier-v1.xml
 //   https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/staging/xdg-activation/xdg-activation-v1.xml
 //   https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/unstable/text-input/text-input-unstable-v3.xml
+//   https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+//   https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/unstable/relative-pointer/relative-pointer-unstable-v1.xml
 namespace juce::WaylandProtocol
 {
 
@@ -129,6 +131,10 @@ namespace
     enum class WpFractionalScaleV1Request        : uint32_t { destroy };
     enum class WpAlphaModifierV1Request          : uint32_t { destroy, getSurface };
     enum class WpAlphaModifierSurfaceV1Request   : uint32_t { destroy, setMultiplier };
+    enum class ZwpPointerConstraintsV1Request     : uint32_t { destroy, lockPointer, confinePointer };
+    enum class ZwpLockedPointerV1Request          : uint32_t { destroy, setCursorPositionHint, setRegion };
+    enum class ZwpRelativePointerManagerV1Request : uint32_t { destroy, getRelativePointer };
+    enum class ZwpRelativePointerV1Request        : uint32_t { destroy };
 
     wl_interface zwpTextInputManagerV3Interface;
     wl_interface zwpTextInputV3Interface;
@@ -151,6 +157,10 @@ namespace
     wl_interface wpFractionalScaleV1Interface;
     wl_interface wpAlphaModifierV1Interface;
     wl_interface wpAlphaModifierSurfaceV1Interface;
+    wl_interface zwpPointerConstraintsV1Interface;
+    wl_interface zwpLockedPointerV1Interface;
+    wl_interface zwpRelativePointerManagerV1Interface;
+    wl_interface zwpRelativePointerV1Interface;
 
     const wl_interface* xdgWmBaseCreatePositionerTypes[] { &xdgPositionerInterface };
     const wl_interface* xdgWmBaseGetXdgSurfaceTypes[]    { &xdgSurfaceInterface, nullptr };
@@ -365,6 +375,41 @@ namespace
         { "set_multiplier", "u", nullptr }
     };
 
+    const wl_interface* zwpPointerConstraintsV1LockPointerTypes[] { &zwpLockedPointerV1Interface, nullptr, nullptr, nullptr, nullptr };
+
+    // confine_pointer is never sent, so the types of its arguments aren't mirrored.
+    const wl_message zwpPointerConstraintsV1Requests[]
+    {
+        { "destroy", "", nullptr },
+        { "lock_pointer", "noo?ou", zwpPointerConstraintsV1LockPointerTypes },
+        { "confine_pointer", "noo?ou", nullptr }
+    };
+
+    // set_region is never sent, so the type of its argument isn't mirrored.
+    const wl_message zwpLockedPointerV1Requests[]
+    {
+        { "destroy", "", nullptr },
+        { "set_cursor_position_hint", "ff", nullptr },
+        { "set_region", "?o", nullptr }
+    };
+
+    const wl_message zwpLockedPointerV1Events[]
+    {
+        { "locked", "", nullptr },
+        { "unlocked", "", nullptr }
+    };
+
+    const wl_interface* zwpRelativePointerManagerV1GetRelativePointerTypes[] { &zwpRelativePointerV1Interface, nullptr };
+
+    const wl_message zwpRelativePointerManagerV1Requests[]
+    {
+        { "destroy", "", nullptr },
+        { "get_relative_pointer", "no", zwpRelativePointerManagerV1GetRelativePointerTypes }
+    };
+
+    const wl_message zwpRelativePointerV1Requests[] { { "destroy", "", nullptr } };
+    const wl_message zwpRelativePointerV1Events[]   { { "relative_motion", "uuffff", nullptr } };
+
     const wl_interface* zwpTextInputManagerV3GetTextInputTypes[] { &zwpTextInputV3Interface, nullptr };
 
     const wl_message zwpTextInputManagerV3Requests[]
@@ -421,6 +466,10 @@ namespace
         wpFractionalScaleV1Interface        = { "wp_fractional_scale_v1", 1, numElementsInArray (wpFractionalScaleV1Requests), wpFractionalScaleV1Requests, numElementsInArray (wpFractionalScaleV1Events), wpFractionalScaleV1Events };
         wpAlphaModifierV1Interface        = { "wp_alpha_modifier_v1", 1, numElementsInArray (wpAlphaModifierV1Requests), wpAlphaModifierV1Requests, 0, nullptr };
         wpAlphaModifierSurfaceV1Interface = { "wp_alpha_modifier_surface_v1", 1, numElementsInArray (wpAlphaModifierSurfaceV1Requests), wpAlphaModifierSurfaceV1Requests, 0, nullptr };
+        zwpPointerConstraintsV1Interface     = { "zwp_pointer_constraints_v1", 1, numElementsInArray (zwpPointerConstraintsV1Requests), zwpPointerConstraintsV1Requests, 0, nullptr };
+        zwpLockedPointerV1Interface          = { "zwp_locked_pointer_v1", 1, numElementsInArray (zwpLockedPointerV1Requests), zwpLockedPointerV1Requests, numElementsInArray (zwpLockedPointerV1Events), zwpLockedPointerV1Events };
+        zwpRelativePointerManagerV1Interface = { "zwp_relative_pointer_manager_v1", 1, numElementsInArray (zwpRelativePointerManagerV1Requests), zwpRelativePointerManagerV1Requests, 0, nullptr };
+        zwpRelativePointerV1Interface        = { "zwp_relative_pointer_v1", 1, numElementsInArray (zwpRelativePointerV1Requests), zwpRelativePointerV1Requests, numElementsInArray (zwpRelativePointerV1Events), zwpRelativePointerV1Events };
     }
 
     uint32_t getVersion (wl_proxy* proxy)
@@ -493,6 +542,11 @@ Point<float> fixedToPoint (int32_t x, int32_t y)
     return { (float) x / wlFixedScale, (float) y / wlFixedScale };
 }
 
+int32_t floatToFixed (float value)
+{
+    return roundToInt ((double) value * wlFixedScale);
+}
+
 void initialiseInterfaces (const WaylandClientSymbols& symbols)
 {
     initialiseInterfaceObjects();
@@ -513,6 +567,10 @@ void initialiseInterfaces (const WaylandClientSymbols& symbols)
     wpViewporterGetViewportTypes[1]                         = symbols.wl_surface_interface;
     wpFractionalScaleManagerV1GetFractionalScaleTypes[1]    = symbols.wl_surface_interface;
     wpAlphaModifierV1GetSurfaceTypes[1]                     = symbols.wl_surface_interface;
+    zwpPointerConstraintsV1LockPointerTypes[1]              = symbols.wl_surface_interface;
+    zwpPointerConstraintsV1LockPointerTypes[2]              = symbols.wl_pointer_interface;
+    zwpPointerConstraintsV1LockPointerTypes[3]              = symbols.wl_region_interface;
+    zwpRelativePointerManagerV1GetRelativePointerTypes[1]   = symbols.wl_pointer_interface;
 }
 
 wl_registry* wlDisplayGetRegistry (wl_display* display)
@@ -1538,6 +1596,78 @@ void wpAlphaModifierSurfaceV1Destroy (wp_alpha_modifier_surface_v1* modifierSurf
 void wpAlphaModifierSurfaceV1SetMultiplier (wp_alpha_modifier_surface_v1* modifierSurface, uint32_t factor)
 {
     WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (modifierSurface), toUnderlyingType (WpAlphaModifierSurfaceV1Request::setMultiplier), nullptr, getVersion (proxy (modifierSurface)), 0, factor);
+}
+
+//==============================================================================
+zwp_pointer_constraints_v1* bindZwpPointerConstraintsV1 (wl_registry* registry, uint32_t name, uint32_t version)
+{
+    return bindGlobal<zwp_pointer_constraints_v1> (registry, name, version, zwpPointerConstraintsV1Interface);
+}
+
+void zwpPointerConstraintsV1Destroy (zwp_pointer_constraints_v1* constraints)
+{
+    WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (constraints), toUnderlyingType (ZwpPointerConstraintsV1Request::destroy), nullptr, getVersion (proxy (constraints)), destroyFlag);
+}
+
+zwp_locked_pointer_v1* zwpPointerConstraintsV1LockPointer (zwp_pointer_constraints_v1* constraints, wl_surface* surface, wl_pointer* pointer, wl_region* region, uint32_t lifetime)
+{
+    return object<zwp_locked_pointer_v1> (WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (constraints),
+                                                                                                       toUnderlyingType (ZwpPointerConstraintsV1Request::lockPointer),
+                                                                                                       &zwpLockedPointerV1Interface,
+                                                                                                       getVersion (proxy (constraints)),
+                                                                                                       0,
+                                                                                                       nullptr,
+                                                                                                       surface,
+                                                                                                       pointer,
+                                                                                                       region,
+                                                                                                       lifetime));
+}
+
+void zwpLockedPointerV1SetCursorPositionHint (zwp_locked_pointer_v1* lockedPointer, Point<float> surfacePosition)
+{
+    WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (lockedPointer),
+                                                                 toUnderlyingType (ZwpLockedPointerV1Request::setCursorPositionHint),
+                                                                 nullptr,
+                                                                 getVersion (proxy (lockedPointer)),
+                                                                 0,
+                                                                 floatToFixed (surfacePosition.x),
+                                                                 floatToFixed (surfacePosition.y));
+}
+
+void zwpLockedPointerV1Destroy (zwp_locked_pointer_v1* lockedPointer)
+{
+    WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (lockedPointer), toUnderlyingType (ZwpLockedPointerV1Request::destroy), nullptr, getVersion (proxy (lockedPointer)), destroyFlag);
+}
+
+zwp_relative_pointer_manager_v1* bindZwpRelativePointerManagerV1 (wl_registry* registry, uint32_t name, uint32_t version)
+{
+    return bindGlobal<zwp_relative_pointer_manager_v1> (registry, name, version, zwpRelativePointerManagerV1Interface);
+}
+
+void zwpRelativePointerManagerV1Destroy (zwp_relative_pointer_manager_v1* manager)
+{
+    WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (manager), toUnderlyingType (ZwpRelativePointerManagerV1Request::destroy), nullptr, getVersion (proxy (manager)), destroyFlag);
+}
+
+zwp_relative_pointer_v1* zwpRelativePointerManagerV1GetRelativePointer (zwp_relative_pointer_manager_v1* manager, wl_pointer* pointer)
+{
+    return object<zwp_relative_pointer_v1> (WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (manager),
+                                                                                                         toUnderlyingType (ZwpRelativePointerManagerV1Request::getRelativePointer),
+                                                                                                         &zwpRelativePointerV1Interface,
+                                                                                                         getVersion (proxy (manager)),
+                                                                                                         0,
+                                                                                                         nullptr,
+                                                                                                         pointer));
+}
+
+int zwpRelativePointerV1AddListener (zwp_relative_pointer_v1* relativePointer, const zwp_relative_pointer_v1_listener* listener, void* data)
+{
+    return WaylandClientSymbols::getInstance()->wl_proxy_add_listener (proxy (relativePointer), reinterpret_cast<void (**) (void)> (const_cast<zwp_relative_pointer_v1_listener*> (listener)), data);
+}
+
+void zwpRelativePointerV1Destroy (zwp_relative_pointer_v1* relativePointer)
+{
+    WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (relativePointer), toUnderlyingType (ZwpRelativePointerV1Request::destroy), nullptr, getVersion (proxy (relativePointer)), destroyFlag);
 }
 
 zxdg_exporter_v2* bindZxdgExporterV2 (wl_registry* registry, uint32_t name, uint32_t version)

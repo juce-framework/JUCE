@@ -2412,6 +2412,12 @@ private:
         return localToGlobal (convertPointerPositionToLogical (position));
     }
 
+    Point<float> convertGlobalToPointerPosition (Point<float> position) override
+    {
+        const auto scale = (float) surfaceScale.getLogicalToSurfaceScale (getBufferMappingMethod());
+        return globalToLocal (position) * scale - getSurfaceOriginOffset().toFloat();
+    }
+
     void pointerButton (Point<float> position, bool pressed, int64 time) override
     {
         LinuxInputState::get().inputReceived (component);

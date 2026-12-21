@@ -60,6 +60,10 @@ struct wp_fractional_scale_manager_v1;
 struct wp_fractional_scale_v1;
 struct wp_alpha_modifier_v1;
 struct wp_alpha_modifier_surface_v1;
+struct zwp_pointer_constraints_v1;
+struct zwp_locked_pointer_v1;
+struct zwp_relative_pointer_manager_v1;
+struct zwp_relative_pointer_v1;
 
 struct xdg_wm_base;
 struct xdg_popup;
@@ -104,6 +108,7 @@ struct zxdg_exported_v2_listener;
 struct zwp_text_input_v3_listener;
 struct zxdg_output_v1_listener;
 struct wp_fractional_scale_v1_listener;
+struct zwp_relative_pointer_v1_listener;
 
 namespace juce
 {
@@ -244,6 +249,13 @@ enum : uint32_t
     wlPointerAxisRelativeDirectionInverted = 1
 };
 
+// Mirrors zwp_pointer_constraints_v1.lifetime.
+enum : uint32_t
+{
+    zwpPointerConstraintsV1LifetimeOneshot = 1,
+    zwpPointerConstraintsV1LifetimePersistent = 2
+};
+
 enum : uint32_t
 {
     wlKeyboardKeyStateReleased = 0,
@@ -293,6 +305,7 @@ enum : uint32_t
 constexpr uint32_t xdgToplevelStateMask (uint32_t state) { return 1u << (state - 1); }
 
 Point<float> fixedToPoint (int32_t x, int32_t y);
+int32_t floatToFixed (float value);
 void initialiseInterfaces (const WaylandClientSymbols&);
 
 wl_registry* wlDisplayGetRegistry (wl_display*);
@@ -486,6 +499,19 @@ wp_alpha_modifier_surface_v1* wpAlphaModifierV1GetSurface (wp_alpha_modifier_v1*
 void wpAlphaModifierSurfaceV1Destroy (wp_alpha_modifier_surface_v1*);
 // The factor spans the full uint32_t range, where 0 is fully transparent and 0xffffffff is opaque.
 void wpAlphaModifierSurfaceV1SetMultiplier (wp_alpha_modifier_surface_v1*, uint32_t factor);
+
+zwp_pointer_constraints_v1* bindZwpPointerConstraintsV1 (wl_registry*, uint32_t name, uint32_t version);
+void zwpPointerConstraintsV1Destroy (zwp_pointer_constraints_v1*);
+// A null region locks the pointer anywhere inside the surface's input region.
+zwp_locked_pointer_v1* zwpPointerConstraintsV1LockPointer (zwp_pointer_constraints_v1*, wl_surface*, wl_pointer*, wl_region*, uint32_t lifetime);
+void zwpLockedPointerV1SetCursorPositionHint (zwp_locked_pointer_v1*, Point<float> surfacePosition);
+void zwpLockedPointerV1Destroy (zwp_locked_pointer_v1*);
+
+zwp_relative_pointer_manager_v1* bindZwpRelativePointerManagerV1 (wl_registry*, uint32_t name, uint32_t version);
+void zwpRelativePointerManagerV1Destroy (zwp_relative_pointer_manager_v1*);
+zwp_relative_pointer_v1* zwpRelativePointerManagerV1GetRelativePointer (zwp_relative_pointer_manager_v1*, wl_pointer*);
+int zwpRelativePointerV1AddListener (zwp_relative_pointer_v1*, const zwp_relative_pointer_v1_listener*, void*);
+void zwpRelativePointerV1Destroy (zwp_relative_pointer_v1*);
 
 zxdg_exporter_v2* bindZxdgExporterV2 (wl_registry*, uint32_t name, uint32_t version);
 void zxdgExporterV2Destroy (zxdg_exporter_v2*);

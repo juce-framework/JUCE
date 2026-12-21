@@ -231,6 +231,38 @@ namespace
             static_cast<WaylandWindowSystem::ExportedSurfaceHandle*> (data)->handle = String (CharPointer_UTF8 (handle));
         }
     };
+
+    const zwp_relative_pointer_v1_listener relativePointerListener
+    {
+        // The time isn't certain to be on the clock that wl_pointer uses, so it's left out.
+        [] (void* data, zwp_relative_pointer_v1*, uint32_t, uint32_t, int32_t dx, int32_t dy, int32_t, int32_t)
+        {
+            static_cast<WaylandPointerLock::Delegate*> (data)->lockedPointerMoved (WaylandProtocol::fixedToPoint (dx, dy));
+        }
+    };
+
+    class CompositorPointerLock final : public WaylandPointerLock
+    {
+    public:
+        using RelativePointer = std::unique_ptr<zwp_relative_pointer_v1, FunctionPointerDestructor<WaylandProtocol::zwpRelativePointerV1Destroy>>;
+        using LockedPointer = std::unique_ptr<zwp_locked_pointer_v1, FunctionPointerDestructor<WaylandProtocol::zwpLockedPointerV1Destroy>>;
+
+        CompositorPointerLock (RelativePointer relativePointerIn, LockedPointer lockedPointerIn, Delegate& delegate)
+            : relativePointer (std::move (relativePointerIn)),
+              lockedPointer (std::move (lockedPointerIn))
+        {
+            WaylandProtocol::zwpRelativePointerV1AddListener (relativePointer.get(), &relativePointerListener, &delegate);
+        }
+
+        void setPositionAfterLock (Point<float> surfacePosition) override
+        {
+            WaylandProtocol::zwpLockedPointerV1SetCursorPositionHint (lockedPointer.get(), surfacePosition);
+        }
+
+    private:
+        RelativePointer relativePointer;
+        LockedPointer lockedPointer;
+    };
 }
 
 //==============================================================================
@@ -476,6 +508,8 @@ void WaylandWindowSystem::disconnect()
     cursor.reset();
     libdecorContext.reset();
 
+    relativePointerManager.reset();
+    pointerConstraints.reset();
     xdgActivation.reset();
     alphaModifier.reset();
     fractionalScaleManager.reset();
@@ -756,6 +790,14 @@ void WaylandWindowSystem::handleRegistryGlobal (wl_registry* registryIn, uint32_
         if (xdgActivation != nullptr)
             xdgActivationRegistryName = name;
     }
+    else if (interfaceName == "zwp_pointer_constraints_v1" && pointerConstraints == nullptr)
+    {
+        pointerConstraints.reset (WaylandProtocol::bindZwpPointerConstraintsV1 (registryIn, name, version));
+    }
+    else if (interfaceName == "zwp_relative_pointer_manager_v1" && relativePointerManager == nullptr)
+    {
+        relativePointerManager.reset (WaylandProtocol::bindZwpRelativePointerManagerV1 (registryIn, name, version));
+    }
 }
 
 void WaylandWindowSystem::handleRegistryGlobalRemove (uint32_t name)
@@ -873,6 +915,30 @@ void WaylandWindowSystem::inputSerialReceived (uint32_t serial)
 {
     if (dataDevice != nullptr)
         dataDevice->inputSerialReceived (serial);
+}
+
+std::unique_ptr<WaylandPointerLock> WaylandWindowSystem::lockPointer (wl_pointer* pointer,
+                                                                      wl_surface* surface,
+                                                                      WaylandPointerLock::Delegate& lockDelegate)
+{
+    if (pointerConstraints == nullptr || relativePointerManager == nullptr || pointer == nullptr)
+        return nullptr;
+
+    CompositorPointerLock::RelativePointer relativePointer
+    {
+        WaylandProtocol::zwpRelativePointerManagerV1GetRelativePointer (relativePointerManager.get(), pointer)
+    };
+
+    CompositorPointerLock::LockedPointer lockedPointer
+    {
+        WaylandProtocol::zwpPointerConstraintsV1LockPointer (pointerConstraints.get(), surface, pointer, nullptr,
+                                                             WaylandProtocol::zwpPointerConstraintsV1LifetimeOneshot)
+    };
+
+    if (relativePointer == nullptr || lockedPointer == nullptr)
+        return nullptr;
+
+    return std::make_unique<CompositorPointerLock> (std::move (relativePointer), std::move (lockedPointer), lockDelegate);
 }
 
 void WaylandWindowSystem::addInputListener (wl_surface* surface, WaylandInputHandlerListener& listener)
@@ -1073,6 +1139,18 @@ Point<float> WaylandWindowSystem::getCurrentMousePosition() const noexcept
 {
     return inputHandler != nullptr ? inputHandler->getCurrentMousePosition()
                                    : Point<float>{};
+}
+
+void WaylandWindowSystem::setPointerLocked (bool shouldBeLocked)
+{
+    if (inputHandler != nullptr)
+        inputHandler->setPointerLocked (shouldBeLocked);
+}
+
+void WaylandWindowSystem::setMousePosition (Point<float> globalPosition)
+{
+    if (inputHandler != nullptr)
+        inputHandler->setMousePosition (globalPosition);
 }
 
 void WaylandWindowSystem::showCursor (wl_surface* surface, MouseCursor::StandardCursorType type)

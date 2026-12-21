@@ -204,6 +204,8 @@ public:
     void popupGrabStarted (wl_surface* toplevelSurface, Component& componentToDismiss);
     void popupGrabEnded (wl_surface* toplevelSurface);
     Point<float> getCurrentMousePosition() const noexcept;
+    void setPointerLocked (bool shouldBeLocked);
+    void setMousePosition (Point<float> globalPosition);
     void showCursor (wl_surface*, MouseCursor::StandardCursorType);
     void showCursor (wl_surface*, const detail::CustomMouseCursorInfo*);
     void removeCustomCursorCache (const detail::CustomMouseCursorInfo&);
@@ -268,6 +270,7 @@ private:
     void ensureDataDeviceBound();
     void ensureTextInputBound();
     void inputSerialReceived (uint32_t serial) override;
+    std::unique_ptr<WaylandPointerLock> lockPointer (wl_pointer*, wl_surface*, WaylandPointerLock::Delegate&) override;
     void dragSourceActionChanged (uint32_t action) override;
     void externalDragEnded() override;
     void showExternalDragCursor (uint32_t action);
@@ -313,6 +316,8 @@ private:
     std::optional<uint32_t> alphaModifierRegistryName;
     std::unique_ptr<xdg_activation_v1, FunctionPointerDestructor<WaylandProtocol::xdgActivationV1Destroy>> xdgActivation;
     std::optional<uint32_t> xdgActivationRegistryName;
+    std::unique_ptr<zwp_pointer_constraints_v1, FunctionPointerDestructor<WaylandProtocol::zwpPointerConstraintsV1Destroy>> pointerConstraints;
+    std::unique_ptr<zwp_relative_pointer_manager_v1, FunctionPointerDestructor<WaylandProtocol::zwpRelativePointerManagerV1Destroy>> relativePointerManager;
 
     std::optional<WaylandCursor> cursor;
     std::unique_ptr<WaylandInputHandler> inputHandler;

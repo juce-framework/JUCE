@@ -175,6 +175,11 @@ struct wp_fractional_scale_v1_listener
     void (*preferred_scale) (void*, wp_fractional_scale_v1*, uint32_t);
 };
 
+struct zwp_relative_pointer_v1_listener
+{
+    void (*relative_motion) (void*, zwp_relative_pointer_v1*, uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t);
+};
+
 struct zwp_text_input_v3_listener
 {
     void (*enter) (void*, zwp_text_input_v3*, wl_surface*);
