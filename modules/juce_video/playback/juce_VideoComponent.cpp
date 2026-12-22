@@ -54,6 +54,14 @@ VideoComponent::VideoComponent (bool useNativeControlsIfAvailable)
 
 VideoComponent::~VideoComponent()
 {
+   #if JUCE_SYNC_VIDEO_VOLUME_WITH_OS_MEDIA_VOLUME
+    onGlobalMediaVolumeChanged = nullptr;
+   #endif
+    onPlaybackStarted = nullptr;
+    onPlaybackStopped = nullptr;
+    onErrorOccurred = nullptr;
+    onEndReached = nullptr;
+
     pimpl.reset();
 }
 
