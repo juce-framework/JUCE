@@ -59,7 +59,7 @@ struct CURLSymbols
 
        #if JUCE_LOAD_CURL_SYMBOLS_LAZILY
         const ScopedLock sl (getLibcurlLock());
-        #define JUCE_INIT_CURL_SYMBOL(name)  if (! symbols->loadSymbol (symbols->name, #name)) return nullptr;
+        #define JUCE_INIT_CURL_SYMBOL(name)  if (! getLibcurl().loadInto (symbols->name, #name)) return nullptr;
        #else
         #define JUCE_INIT_CURL_SYMBOL(name)  symbols->name = ::name;
        #endif
@@ -108,13 +108,6 @@ private:
                     break;
 
         return libcurl;
-    }
-
-    template <typename FuncPtr>
-    bool loadSymbol (FuncPtr& dst, const char* name)
-    {
-        dst = reinterpret_cast<FuncPtr> (getLibcurl().getFunction (name));
-        return (dst != nullptr);
     }
    #endif
 };

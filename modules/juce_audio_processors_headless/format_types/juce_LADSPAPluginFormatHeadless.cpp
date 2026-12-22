@@ -110,9 +110,7 @@ private:
     bool open()
     {
         module.open (file.getFullPathName());
-        moduleMain = (LADSPA_Descriptor_Function) module.getFunction ("ladspa_descriptor");
-
-        return (moduleMain != nullptr);
+        return module.loadInto (moduleMain, "ladspa_descriptor");
     }
 
     void close()

@@ -600,13 +600,6 @@ struct FFTWImpl  : public FFT::Instance
             dst = reinterpret_cast<FuncPtr> (sym);
             return true;
         }
-       #else
-        template <typename FuncPtr>
-        static bool symbol (DynamicLibrary& lib, FuncPtr& dst, const char* name)
-        {
-            dst = reinterpret_cast<FuncPtr> (lib.getFunction (name));
-            return (dst != nullptr);
-        }
        #endif
     };
 
@@ -638,14 +631,14 @@ struct FFTWImpl  : public FFT::Instance
             if (! Symbols::symbol (symbols.execute_r2c_fftw, fftwf_execute_dft_r2c)) return nullptr;
             if (! Symbols::symbol (symbols.execute_c2r_fftw, fftwf_execute_dft_c2r)) return nullptr;
            #else
-            if (! Symbols::symbol (lib, symbols.plan_dft_fftw, "fftwf_plan_dft_1d"))     return nullptr;
-            if (! Symbols::symbol (lib, symbols.plan_r2c_fftw, "fftwf_plan_dft_r2c_1d")) return nullptr;
-            if (! Symbols::symbol (lib, symbols.plan_c2r_fftw, "fftwf_plan_dft_c2r_1d")) return nullptr;
-            if (! Symbols::symbol (lib, symbols.destroy_fftw,  "fftwf_destroy_plan"))    return nullptr;
+            if (! lib.loadInto (symbols.plan_dft_fftw, "fftwf_plan_dft_1d"))     return nullptr;
+            if (! lib.loadInto (symbols.plan_r2c_fftw, "fftwf_plan_dft_r2c_1d")) return nullptr;
+            if (! lib.loadInto (symbols.plan_c2r_fftw, "fftwf_plan_dft_c2r_1d")) return nullptr;
+            if (! lib.loadInto (symbols.destroy_fftw,  "fftwf_destroy_plan"))    return nullptr;
 
-            if (! Symbols::symbol (lib, symbols.execute_dft_fftw, "fftwf_execute_dft"))     return nullptr;
-            if (! Symbols::symbol (lib, symbols.execute_r2c_fftw, "fftwf_execute_dft_r2c")) return nullptr;
-            if (! Symbols::symbol (lib, symbols.execute_c2r_fftw, "fftwf_execute_dft_c2r")) return nullptr;
+            if (! lib.loadInto (symbols.execute_dft_fftw, "fftwf_execute_dft"))     return nullptr;
+            if (! lib.loadInto (symbols.execute_r2c_fftw, "fftwf_execute_dft_r2c")) return nullptr;
+            if (! lib.loadInto (symbols.execute_c2r_fftw, "fftwf_execute_dft_c2r")) return nullptr;
            #endif
 
             return new FFTWImpl (static_cast<size_t> (order), std::move (lib), symbols);

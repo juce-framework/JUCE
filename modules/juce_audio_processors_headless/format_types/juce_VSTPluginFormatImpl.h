@@ -624,10 +624,8 @@ struct ModuleHandle final : public ReferenceCountedObject
 
         module.open (file.getFullPathName());
 
-        moduleMain = (MainCall) module.getFunction ("VSTPluginMain");
-
-        if (moduleMain == nullptr)
-            moduleMain = (MainCall) module.getFunction ("main");
+        if (! module.loadInto (moduleMain, "VSTPluginMain"))
+            module.loadInto (moduleMain, "main");
 
         JUCE_VST_WRAPPER_LOAD_CUSTOM_MAIN
 

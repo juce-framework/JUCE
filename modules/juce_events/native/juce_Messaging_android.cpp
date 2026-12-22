@@ -277,12 +277,11 @@ File juce_getExecutableFile();
 void juce_juceEventsAndroidStartApp();
 void juce_juceEventsAndroidStartApp()
 {
-    auto dllPath = juce_getExecutableFile().getFullPathName();
-    auto addr = reinterpret_cast<juce::JUCEApplicationBase* (*)()> (DynamicLibrary (dllPath)
-                                                                     .getFunction ("juce_CreateApplication"));
+    DynamicLibrary library { juce_getExecutableFile().getFullPathName() };
+    JUCEApplicationBase* (*createApplication)() = nullptr;
 
-    if (addr != nullptr)
-        JuceAppLifecycle::getInstance (addr);
+    if (library.loadInto (createApplication, "juce_CreateApplication"))
+        JuceAppLifecycle::getInstance (createApplication);
 }
 
 } // namespace juce
