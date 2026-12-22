@@ -642,7 +642,7 @@ private:
                     if (options.getAllowForeignWidgetToResizeComponent())
                         configureNotify();
                     else
-                        MessageManager::callAsync ([this] { componentMovedOrResized (owner, true, true); });
+                        MessageManager::callAsync ([ref = SafePointer { &owner }] { if (ref != nullptr) ref->updateEmbeddedBounds(); });
 
                     return true;
 
