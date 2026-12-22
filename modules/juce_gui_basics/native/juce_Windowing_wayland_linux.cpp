@@ -227,6 +227,8 @@ class WaylandComponentPeer final : public ComponentPeer,
                                    private WaylandToplevelMappingListener
 {
 public:
+    using SurfaceHandle = std::unique_ptr<wl_surface, FunctionPointerDestructor<WaylandProtocol::wlSurfaceDestroy>>;
+
     WaylandComponentPeer (Component& comp,
                           int windowStyleFlags,
                           Component* associated,
@@ -821,9 +823,6 @@ private:
     class OpenGLSurface final : public WaylandOpenGLSurface
     {
     public:
-        using SurfaceHandle = std::unique_ptr<wl_surface,
-                                              FunctionPointerDestructor<WaylandProtocol::wlSurfaceDestroy>>;
-
         static std::unique_ptr<WaylandOpenGLSurface> create (WaylandComponentPeer& peer, Component& component)
         {
             auto* windowSystem = WaylandWindowSystem::getInstance();
@@ -2666,7 +2665,7 @@ private:
 
     std::unique_ptr<CallbackState> callbackState;
 
-    std::unique_ptr<wl_surface, FunctionPointerDestructor<WaylandProtocol::wlSurfaceDestroy>> surface;
+    SurfaceHandle surface;
     std::variant<ToplevelRole, PopupRole, SubsurfaceRole> surfaceRole;
     CallbackHandle frameCallback;
     std::unique_ptr<xdg_activation_token_v1, FunctionPointerDestructor<WaylandProtocol::xdgActivationTokenV1Destroy>> pendingActivationToken;
