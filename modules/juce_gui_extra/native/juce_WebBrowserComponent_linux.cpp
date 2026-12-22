@@ -1501,9 +1501,10 @@ public:
             return EvaluationResult { params->hasPayload ? params->payload : var::undefined() };
         });
 
-        auto& cb = evaluationCallbacks.front();
-        NullCheckedInvocation::invoke (cb, result);
+        // The callback may delete the browser
+        const auto callback = std::move (evaluationCallbacks.front());
         evaluationCallbacks.pop_front();
+        NullCheckedInvocation::invoke (callback, result);
     }
 
     void handleResourceRequest (const var& paramsIn)
@@ -1516,7 +1517,12 @@ public:
             return;
         }
 
+        const std::weak_ptr liveness { livenessProbe };
         auto response = browser.impl->handleResourceRequest (params->path);
+
+        if (liveness.expired())
+            return;
+
         std::vector<std::byte> rawData;
 
         if (response.has_value())
@@ -1810,10 +1816,16 @@ private:
 
         if (decision_id != 0)
         {
+            const std::weak_ptr liveness { livenessProbe };
+            const auto allow = browser.pageAboutToLoad (url);
+
+            if (liveness.expired())
+                return;
+
             DynamicObject::Ptr params = new DynamicObject;
 
             params->setProperty ("decision_id", decision_id);
-            params->setProperty ("allow", browser.pageAboutToLoad (url));
+            params->setProperty ("allow", allow);
 
             CommandReceiver::sendCommand (outChannel, "decision", var (params.get()));
         }
@@ -1823,7 +1835,9 @@ private:
     {
         String error = params.getProperty ("error", "Unknown error");
 
-        if (browser.pageLoadHadNetworkError (error))
+        const std::weak_ptr liveness { livenessProbe };
+
+        if (browser.pageLoadHadNetworkError (error) && ! liveness.expired())
             goToURL (String ("data:text/plain,") + error, nullptr, nullptr);
     }
 
