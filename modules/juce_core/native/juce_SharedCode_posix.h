@@ -466,7 +466,7 @@ int64 juce_fileSetPosition (const detail::NativeFileHandle& handle, int64 pos)
 
 void FileInputStream::openHandle()
 {
-    fileHandle.reset (open (file.getFullPathName().toUTF8(), O_RDONLY));
+    fileHandle.reset (open (file.getFullPathName().toUTF8(), O_RDONLY | O_CLOEXEC));
 
     if (! fileHandle.isValid())
         status = getResultForErrno();
@@ -497,7 +497,7 @@ void FileOutputStream::openHandle()
 {
     if (file.exists())
     {
-        fileHandle.reset (open (file.getFullPathName().toUTF8(), O_RDWR));
+        fileHandle.reset (open (file.getFullPathName().toUTF8(), O_RDWR | O_CLOEXEC));
 
         if (fileHandle.isValid())
         {
@@ -516,7 +516,7 @@ void FileOutputStream::openHandle()
     }
     else
     {
-        fileHandle.reset (open (file.getFullPathName().toUTF8(), O_RDWR | O_CREAT, 00644));
+        fileHandle.reset (open (file.getFullPathName().toUTF8(), O_RDWR | O_CREAT | O_CLOEXEC, 00644));
 
         if (! fileHandle.isValid())
             status = getResultForErrno();
@@ -581,7 +581,7 @@ void MemoryMappedFile::openInternal (const File& file, AccessMode mode, bool exc
 
     auto filename = file.getFullPathName().toUTF8();
 
-    const auto flags = mode == readWrite ? O_CREAT | O_RDWR : O_RDONLY;
+    const auto flags = O_CLOEXEC | (mode == readWrite ? O_CREAT | O_RDWR : O_RDONLY);
     const detail::PosixFileDescriptor fileHandle { open (filename, flags, 00644) };
 
     if (fileHandle.isValid())
@@ -756,7 +756,7 @@ public:
     bool createLockFile (const File& file, int timeOutMillisecs)
     {
         file.create();
-        handle.reset (open (file.getFullPathName().toUTF8(), O_RDWR));
+        handle.reset (open (file.getFullPathName().toUTF8(), O_RDWR | O_CLOEXEC));
 
         if (! handle.isValid())
             return false;
@@ -1114,6 +1114,11 @@ public:
         jassert (File::getCurrentWorkingDirectory().getChildFile (exe).existsAsFile()
                   || ! exe.containsChar (File::getSeparatorChar()));
 
+        // A process that another thread starts must not inherit the pipe before it's marked as
+        // close-on-exec, or the output wouldn't end until that process had ended too.
+        static CriticalSection startLock;
+        const ScopedLock sl (startLock);
+
         int pipeHandles[2] = {};
 
         if (pipe (pipeHandles) == 0)
@@ -1121,24 +1126,18 @@ public:
             detail::PosixFileDescriptor readEnd { pipeHandles[0] };
             const detail::PosixFileDescriptor writeEnd { pipeHandles[1] };
 
+            for (const auto fd : pipeHandles)
+                fcntl (fd, F_SETFD, FD_CLOEXEC);
+
             auto result = fork();
 
             if (result == 0)
             {
                 // we're the child process
-                close (pipeHandles[0]);   // close the read handle
+                const detail::PosixFileDescriptor nullDevice { open ("/dev/null", O_WRONLY | O_CLOEXEC) };
 
-                if ((streamFlags & wantStdOut) != 0)
-                    dup2 (pipeHandles[1], STDOUT_FILENO); // turns the pipe into stdout
-                else
-                    dup2 (open ("/dev/null", O_WRONLY), STDOUT_FILENO);
-
-                if ((streamFlags & wantStdErr) != 0)
-                    dup2 (pipeHandles[1], STDERR_FILENO);
-                else
-                    dup2 (open ("/dev/null", O_WRONLY), STDERR_FILENO);
-
-                close (pipeHandles[1]);
+                dup2 ((streamFlags & wantStdOut) != 0 ? writeEnd.get() : nullDevice.get(), STDOUT_FILENO);
+                dup2 ((streamFlags & wantStdErr) != 0 ? writeEnd.get() : nullDevice.get(), STDERR_FILENO);
 
                 Array<char*> argv;
 

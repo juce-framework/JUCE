@@ -626,7 +626,7 @@ static Array<InterfaceInfo> findIPAddresses (int dummySocket)
 
 static Array<InterfaceInfo> findIPAddresses()
 {
-    const detail::PosixFileDescriptor dummySocket { socket (AF_INET, SOCK_DGRAM, 0) }; // a dummy socket to execute the IO control
+    const detail::PosixFileDescriptor dummySocket { socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0) }; // a dummy socket to execute the IO control
 
     if (! dummySocket.isValid())
         return {};

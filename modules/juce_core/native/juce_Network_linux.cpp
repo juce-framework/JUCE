@@ -57,7 +57,7 @@ void MACAddress::findAllAddresses (Array<MACAddress>& result)
         freeifaddrs (addrs);
     }
    #else
-    if (const detail::PosixFileDescriptor s { socket (AF_INET, SOCK_DGRAM, 0) }; s.isValid())
+    if (const detail::PosixFileDescriptor s { socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0) }; s.isValid())
     {
         struct ifaddrs* addrs = nullptr;
 
@@ -374,7 +374,7 @@ private:
             const ScopedLock lock (createSocketLock);
 
             socketHandle.reset (hasBeenCancelled ? -1
-                                                 : socket (result->ai_family, result->ai_socktype, 0));
+                                                 : socket (result->ai_family, result->ai_socktype | SOCK_CLOEXEC, 0));
         }
 
         if (! socketHandle.isValid())

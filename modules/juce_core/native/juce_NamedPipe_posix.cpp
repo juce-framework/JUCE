@@ -221,7 +221,7 @@ private:
     int openPipe (bool isInput, uint32 timeoutEnd)
     {
         auto& pipe = isInput ? pipeIn : pipeOut;
-        const auto flags = (isInput ? O_RDWR : O_WRONLY) | O_NONBLOCK;
+        const auto flags = (isInput ? O_RDWR : O_WRONLY) | O_NONBLOCK | O_CLOEXEC;
 
         const String& pipeName = isInput ? (createdPipe ? pipeInName : pipeOutName)
                                          : (createdPipe ? pipeOutName : pipeInName);

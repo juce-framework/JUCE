@@ -42,7 +42,7 @@ public:
     InternalMessageQueue()
     {
         int handles[] { -1, -1 };
-        [[maybe_unused]] auto err = ::socketpair (AF_LOCAL, SOCK_STREAM, 0, handles);
+        [[maybe_unused]] auto err = ::socketpair (AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0, handles);
         jassert (err == 0);
 
         writeHandle.reset (handles[0]);
