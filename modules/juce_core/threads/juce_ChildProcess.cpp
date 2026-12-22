@@ -120,6 +120,24 @@ public:
         auto output = p.readAllProcessOutput();
         expect (output.isNotEmpty());
       #endif
+
+      #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
+        const auto runScript = [] (ChildProcess& process, const String& script)
+        {
+            return process.start (StringArray { "/bin/sh", "-c", script });
+        };
+
+        beginTest ("The pipe is only closed once");
+        {
+            auto process = std::make_unique<ChildProcess>();
+            expect (runScript (*process, "echo output"));
+            expectEquals (process->readAllProcessOutput(), String ("output\n"));
+
+            errno = 0;
+            process.reset();
+            expect (errno != EBADF);
+        }
+      #endif
     }
 };
 
