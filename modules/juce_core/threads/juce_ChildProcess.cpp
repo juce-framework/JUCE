@@ -157,6 +157,20 @@ public:
             process.reset();
             expect (errno != EBADF);
         }
+
+        beginTest ("Open files aren't inherited");
+        {
+            const TemporaryFile file;
+            const String contents ("file contents");
+            expect (file.getFile().replaceWithText (contents));
+
+            const FileInputStream stream (file.getFile());
+            expect (stream.openedOk());
+
+            ChildProcess process;
+            expect (runScript (process, "for f in /dev/fd/[3-9] /dev/fd/[1-9][0-9]*; do if [ -f \"$f\" ]; then cat \"$f\"; fi; done"));
+            expect (! process.readAllProcessOutput().contains (contents));
+        }
       #endif
     }
 };
