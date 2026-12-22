@@ -1363,8 +1363,7 @@ static constexpr int translateAndroidKeyboardFlags (int javaFlags) noexcept
 }
 
 //==============================================================================
-class AndroidComponentPeer final : public ComponentPeer,
-                                   private ActivityLifecycleCallbacks
+class AndroidComponentPeer final : public ComponentPeer
 {
 public:
     AndroidComponentPeer (Component& comp, int windowStyleFlags, Component* associated, void* nativeViewHandle)
