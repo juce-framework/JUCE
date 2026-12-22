@@ -304,9 +304,76 @@ enum : uint32_t
 
 constexpr uint32_t xdgToplevelStateMask (uint32_t state) { return 1u << (state - 1); }
 
+// Request opcodes in protocol declaration order
+// Append-only. Never reorder these, only add at the end.
+enum class WlDisplayRequest           : uint32_t { sync, getRegistry };
+enum class WlRegistryRequest          : uint32_t { bind };
+enum class WlCompositorRequest        : uint32_t { createSurface, createRegion };
+enum class WlSubcompositorRequest     : uint32_t { destroy, getSubsurface };
+enum class WlSubsurfaceRequest        : uint32_t { destroy, setPosition, placeAbove, placeBelow,
+                                                   setSync, setDesync };
+enum class WlRegionRequest            : uint32_t { destroy, add, subtract };
+enum class WlSurfaceRequest           : uint32_t { destroy, attach, damage, frame, setOpaqueRegion,
+                                                   setInputRegion, commit, setBufferTransform,
+                                                   setBufferScale, damageBuffer };
+enum class WlShmRequest               : uint32_t { createPool };
+enum class WlShmPoolRequest           : uint32_t { createBuffer, destroy };
+enum class WlBufferRequest            : uint32_t { destroy };
+enum class WlDataOfferRequest         : uint32_t { accept, receive, destroy, finish, setActions };
+enum class WlDataSourceRequest        : uint32_t { offer, destroy, setActions };
+enum class WlDataDeviceRequest        : uint32_t { startDrag, setSelection, release };
+enum class WlDataDeviceManagerRequest : uint32_t { createDataSource, getDataDevice };
+enum class WlOutputRequest            : uint32_t { release };
+enum class WlSeatRequest              : uint32_t { getPointer, getKeyboard, getTouch, release };
+enum class WlPointerRequest           : uint32_t { setCursor, release };
+enum class WlKeyboardRequest          : uint32_t { release };
+enum class WlTouchRequest             : uint32_t { release };
+enum class ZwpTextInputManagerV3Request : uint32_t { destroy, getTextInput };
+enum class ZwpTextInputV3Request        : uint32_t { destroy, enable, disable, setSurroundingText,
+                                                  setTextChangeCause, setContentType,
+                                                  setCursorRectangle, commit };
+enum class XdgWmBaseRequest     : uint32_t { destroy, createPositioner, getXdgSurface, pong };
+enum class XdgSurfaceRequest    : uint32_t { destroy, getToplevel, getPopup, setWindowGeometry, ackConfigure };
+enum class XdgPositionerRequest : uint32_t { destroy, setSize, setAnchorRect, setAnchor, setGravity,
+                                             setConstraintAdjustment, setOffset, setReactive,
+                                             setParentSize, setParentConfigure };
+enum class XdgPopupRequest      : uint32_t { destroy, grab, reposition };
+enum class XdgToplevelRequest   : uint32_t { destroy, setParent, setTitle, setAppId, showWindowMenu,
+                                             move, resize, setMaxSize, setMinSize, setMaximized, unsetMaximized,
+                                             setFullscreen, unsetFullscreen, setMinimized };
+enum class XdgActivationV1Request      : uint32_t { destroy, getActivationToken, activate };
+enum class XdgActivationTokenV1Request : uint32_t { setSerial, setAppId, setSurface, commit, destroy };
+enum class ZxdgDecorationManagerV1Request  : uint32_t { destroy, getToplevelDecoration };
+enum class ZxdgToplevelDecorationV1Request : uint32_t { destroy, setMode, unsetMode };
+enum class ZxdgExporterV2Request : uint32_t { destroy, exportToplevel };
+enum class ZxdgExportedV2Request : uint32_t { destroy };
+enum class ZxdgOutputManagerV1Request : uint32_t { destroy, getXdgOutput };
+enum class ZxdgOutputV1Request        : uint32_t { destroy };
+enum class WpViewporterRequest   : uint32_t { destroy, getViewport };
+enum class WpViewportRequest     : uint32_t { destroy, setSource, setDestination };
+enum class WpFractionalScaleManagerV1Request : uint32_t { destroy, getFractionalScale };
+enum class WpFractionalScaleV1Request        : uint32_t { destroy };
+enum class WpAlphaModifierV1Request          : uint32_t { destroy, getSurface };
+enum class WpAlphaModifierSurfaceV1Request   : uint32_t { destroy, setMultiplier };
+enum class ZwpPointerConstraintsV1Request     : uint32_t { destroy, lockPointer, confinePointer };
+enum class ZwpLockedPointerV1Request          : uint32_t { destroy, setCursorPositionHint, setRegion };
+enum class ZwpRelativePointerManagerV1Request : uint32_t { destroy, getRelativePointer };
+enum class ZwpRelativePointerV1Request        : uint32_t { destroy };
+
+// The interfaces of globals whose tables are defined by JUCE
+extern wl_interface zwpTextInputManagerV3Interface;
+extern wl_interface xdgWmBaseInterface;
+extern wl_interface xdgActivationV1Interface;
+extern wl_interface wpViewporterInterface;
+
+// Wayland represents wl_fixed_t as signed 24.8 fixed point.
+constexpr int wlFixedScale = 256;
+
 Point<float> fixedToPoint (int32_t x, int32_t y);
 int32_t floatToFixed (float value);
 void initialiseInterfaces (const WaylandClientSymbols&);
+
+void* registryBind (wl_registry*, uint32_t name, const wl_interface*, uint32_t version);
 
 wl_registry* wlDisplayGetRegistry (wl_display*);
 wl_callback* wlDisplaySync (wl_display*);
