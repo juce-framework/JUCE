@@ -321,6 +321,11 @@ JUCE_END_IGNORE_WARNINGS_MSVC
 #include "files/juce_File.h"
 #include "files/juce_DirectoryIterator.h"
 #include "files/juce_RangedDirectoryIterator.h"
+
+#if ! JUCE_WINDOWS
+ #include "native/juce_PosixFileDescriptor.h"
+#endif
+
 #include "detail/juce_NativeFileHandle.h"
 #include "files/juce_FileInputStream.h"
 #include "files/juce_FileOutputStream.h"

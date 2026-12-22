@@ -41,10 +41,14 @@ class InternalMessageQueue
 public:
     InternalMessageQueue()
     {
-        [[maybe_unused]] auto err = ::socketpair (AF_LOCAL, SOCK_STREAM, 0, msgpipe);
+        int handles[] { -1, -1 };
+        [[maybe_unused]] auto err = ::socketpair (AF_LOCAL, SOCK_STREAM, 0, handles);
         jassert (err == 0);
 
-        LinuxEventLoop::registerFdCallback (getReadHandle(),
+        writeHandle.reset (handles[0]);
+        readHandle.reset (handles[1]);
+
+        LinuxEventLoop::registerFdCallback (readHandle.get(),
                                             [this] (int fd)
                                             {
                                                 const auto timeout = Time::getMillisecondCounter() + 100;
@@ -67,10 +71,7 @@ public:
 
     ~InternalMessageQueue()
     {
-        LinuxEventLoop::unregisterFdCallback (getReadHandle());
-
-        close (getReadHandle());
-        close (getWriteHandle());
+        LinuxEventLoop::unregisterFdCallback (readHandle.get());
 
         clearSingletonInstance();
     }
@@ -87,7 +88,7 @@ public:
 
             ScopedUnlock ul (lock);
             unsigned char x = 0xff;
-            [[maybe_unused]] auto numBytes = write (getWriteHandle(), &x, 1);
+            [[maybe_unused]] auto numBytes = write (writeHandle.get(), &x, 1);
         }
     }
 
@@ -98,11 +99,8 @@ private:
     CriticalSection lock;
     ReferenceCountedArray <MessageManager::MessageBase> queue;
 
-    int msgpipe[2];
+    detail::PosixFileDescriptor writeHandle, readHandle;
     bool socketSignalled = false;
-
-    int getWriteHandle() const noexcept  { return msgpipe[0]; }
-    int getReadHandle() const noexcept   { return msgpipe[1]; }
 
     MessageManager::MessageBase::Ptr popNextMessage (int fd) noexcept
     {

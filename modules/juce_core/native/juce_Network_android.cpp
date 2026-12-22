@@ -626,14 +626,12 @@ static Array<InterfaceInfo> findIPAddresses (int dummySocket)
 
 static Array<InterfaceInfo> findIPAddresses()
 {
-    auto dummySocket = socket (AF_INET, SOCK_DGRAM, 0); // a dummy socket to execute the IO control
+    const detail::PosixFileDescriptor dummySocket { socket (AF_INET, SOCK_DGRAM, 0) }; // a dummy socket to execute the IO control
 
-    if (dummySocket < 0)
+    if (! dummySocket.isValid())
         return {};
 
-    auto result = findIPAddresses (dummySocket);
-    ::close (dummySocket);
-    return result;
+    return findIPAddresses (dummySocket.get());
 }
 
 void IPAddress::findAllAddresses (Array<IPAddress>& result, bool /*includeIPv6*/)

@@ -57,9 +57,7 @@ void MACAddress::findAllAddresses (Array<MACAddress>& result)
         freeifaddrs (addrs);
     }
    #else
-    auto s = socket (AF_INET, SOCK_DGRAM, 0);
-
-    if (s != -1)
+    if (const detail::PosixFileDescriptor s { socket (AF_INET, SOCK_DGRAM, 0) }; s.isValid())
     {
         struct ifaddrs* addrs = nullptr;
 
@@ -71,7 +69,7 @@ void MACAddress::findAllAddresses (Array<MACAddress>& result)
                 strcpy (ifr.ifr_name, i->ifa_name);
                 ifr.ifr_addr.sa_family = AF_INET;
 
-                if (ioctl (s, SIOCGIFHWADDR, &ifr) == 0)
+                if (ioctl (s.get(), SIOCGIFHWADDR, &ifr) == 0)
                 {
                     MACAddress ma ((const uint8*) ifr.ifr_hwaddr.sa_data);
 
@@ -82,8 +80,6 @@ void MACAddress::findAllAddresses (Array<MACAddress>& result)
 
             freeifaddrs (addrs);
         }
-
-        ::close (s);
     }
    #endif
 }
@@ -182,7 +178,7 @@ public:
     }
 
     //==============================================================================
-    bool isError() const                 { return socketHandle < 0; }
+    bool isError() const                 { return ! socketHandle.isValid(); }
     bool isExhausted()                   { return finished; }
     int64 getPosition()                  { return position; }
     int64 getTotalLength()               { return contentLength; }
@@ -242,12 +238,12 @@ public:
                 bytesToRead = static_cast<int> (chunkEnd - position);
         }
 
-        pollfd pfd { socketHandle, POLLIN, 0 };
+        pollfd pfd { socketHandle.get(), POLLIN, 0 };
 
         if (poll (&pfd, 1, timeOutMs) <= 0)
             return 0; // (timeout)
 
-        auto bytesRead = jmax (0, (int) recv (socketHandle, buffer, (size_t) bytesToRead, MSG_WAITALL));
+        auto bytesRead = jmax (0, (int) recv (socketHandle.get(), buffer, (size_t) bytesToRead, MSG_WAITALL));
 
         if (bytesRead == 0)
             finished = true;
@@ -287,7 +283,8 @@ public:
 private:
     WebInputStream& owner;
     URL url;
-    int socketHandle = -1, levelsOfRedirection = 0;
+    detail::PosixFileDescriptor socketHandle;
+    int levelsOfRedirection = 0;
     StringArray headerLines;
     String address, headers;
     MemoryBlock postData;
@@ -306,13 +303,10 @@ private:
     {
         const ScopedLock lock (closeSocketLock);
 
-        if (socketHandle >= 0)
-        {
-            ::shutdown (socketHandle, SHUT_RDWR);
-            ::close (socketHandle);
-        }
+        if (socketHandle.isValid())
+            ::shutdown (socketHandle.get(), SHUT_RDWR);
 
-        socketHandle = -1;
+        socketHandle.reset();
 
         if (resetLevelsOfRedirection)
             levelsOfRedirection = 0;
@@ -379,25 +373,25 @@ private:
         {
             const ScopedLock lock (createSocketLock);
 
-            socketHandle = hasBeenCancelled ? -1
-                                            : socket (result->ai_family, result->ai_socktype, 0);
+            socketHandle.reset (hasBeenCancelled ? -1
+                                                 : socket (result->ai_family, result->ai_socktype, 0));
         }
 
-        if (socketHandle == -1)
+        if (! socketHandle.isValid())
         {
             freeaddrinfo (result);
             return 0;
         }
 
         int receiveBufferSize = 16384;
-        setsockopt (socketHandle, SOL_SOCKET, SO_RCVBUF, (char*) &receiveBufferSize, sizeof (receiveBufferSize));
-        setsockopt (socketHandle, SOL_SOCKET, SO_KEEPALIVE, nullptr, 0);
+        setsockopt (socketHandle.get(), SOL_SOCKET, SO_RCVBUF, (char*) &receiveBufferSize, sizeof (receiveBufferSize));
+        setsockopt (socketHandle.get(), SOL_SOCKET, SO_KEEPALIVE, nullptr, 0);
 
       #if JUCE_MAC
-        setsockopt (socketHandle, SOL_SOCKET, SO_NOSIGPIPE, 0, 0);
+        setsockopt (socketHandle.get(), SOL_SOCKET, SO_NOSIGPIPE, 0, 0);
       #endif
 
-        if (::connect (socketHandle, result->ai_addr, result->ai_addrlen) == -1)
+        if (::connect (socketHandle.get(), result->ai_addr, result->ai_addrlen) == -1)
         {
             closeSocket();
             freeaddrinfo (result);
@@ -410,7 +404,7 @@ private:
             const MemoryBlock requestHeader (createRequestHeader (hostName, hostPort, proxyName, proxyPort, hostPath, address,
                                                                   headers, postData, httpRequestCmd));
 
-            if (! sendHeader (socketHandle, requestHeader, timeOutTime, owner, listener))
+            if (! sendHeader (socketHandle.get(), requestHeader, timeOutTime, owner, listener))
             {
                 closeSocket();
                 return 0;

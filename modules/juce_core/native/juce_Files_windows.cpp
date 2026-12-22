@@ -383,7 +383,7 @@ Result File::createDirectoryInternal (const String& fileName) const
 }
 
 //==============================================================================
-int64 juce_fileSetPosition (void* handle, int64 pos)
+int64 juce_fileSetPosition (const detail::NativeFileHandle& handle, int64 pos)
 {
     LARGE_INTEGER li;
     li.QuadPart = pos;

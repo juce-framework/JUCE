@@ -163,6 +163,7 @@
 #include "network/juce_MACAddress.cpp"
 
 #if ! JUCE_WINDOWS
+ #include "native/juce_PosixFileDescriptor.cpp"
  #include "native/juce_SharedCode_posix.h"
  #include "native/juce_NamedPipe_posix.cpp"
 #else

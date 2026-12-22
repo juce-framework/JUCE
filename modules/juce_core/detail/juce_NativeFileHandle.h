@@ -38,20 +38,7 @@ namespace juce::detail
 #if JUCE_WINDOWS
 using NativeFileHandle = void*;
 #else
-class NativeFileHandle
-{
-    static constexpr int invalidFd = -1;
-
-public:
-    int get() const noexcept { return fd; }
-    bool isValid() const noexcept { return 0 <= fd; }
-
-    void set (int newFd) noexcept { fd = newFd; }
-    void invalidate() noexcept { fd = invalidFd; }
-
-private:
-    int fd = invalidFd;
-};
+using NativeFileHandle = PosixFileDescriptor;
 #endif
 
 } // namespace juce::detail
