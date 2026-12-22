@@ -523,14 +523,23 @@ public:
 
             auto actual = read (inChannel, &dst[pos], static_cast<size_t> (len - pos));
 
-            if (actual <= 0)
+            if (actual < 0)
             {
                 if (errno == EINTR)
                     continue;
 
                 // This isn't an abort condition. The transfer of the same file can continue after
                 // the next call to tryNextRead.
-                break;
+                if (errno == EAGAIN || errno == EWOULDBLOCK)
+                    return;
+            }
+
+            if (actual <= 0)
+            {
+                if (responder != nullptr)
+                    responder->receiverHadError();
+
+                return;
             }
 
             pos += static_cast<size_t> (actual);
@@ -548,9 +557,6 @@ public:
                 }
             }
         }
-
-        if (errno != EAGAIN && errno != EWOULDBLOCK && responder != nullptr)
-            responder->receiverHadError();
     }
 
     static void sendCommand (int outChannel,
@@ -1906,7 +1912,19 @@ private:
                                    });
     }
 
-    void receiverHadError() override {}
+    void receiverHadError() override
+    {
+        signalThreadShouldExit();
+
+        MessageManager::callAsync ([liveness = std::weak_ptr (livenessProbe), this]
+                                   {
+                                       if (liveness.lock() == nullptr)
+                                           return;
+
+                                       quit();
+                                       failEvaluationCallbacks();
+                                   });
+    }
 
     //==============================================================================
     bool webKitIsAvailable = false;
