@@ -82,10 +82,7 @@ public:
                 if (! (error == EWOULDBLOCK || error == EAGAIN) || stopReadOperation.load() || hasExpired (timeoutEnd))
                     return -1;
 
-                const int maxWaitingTime = 30;
-                waitForInput (pipe, timeoutEnd == 0 ? maxWaitingTime
-                                                    : jmin (maxWaitingTime,
-                                                            (int) (timeoutEnd - Time::getMillisecondCounter())));
+                waitForInput (pipe, getWaitingTime (timeoutEnd));
                 continue;
             }
 
@@ -115,12 +112,9 @@ public:
             if (numWritten < 0)
             {
                 const auto error = errno;
-                const int maxWaitingTime = 30;
 
                 if (error == EWOULDBLOCK || error == EAGAIN)
-                    waitToWrite (pipe, timeoutEnd == 0 ? maxWaitingTime
-                                                       : jmin (maxWaitingTime,
-                                                               (int) (timeoutEnd - Time::getMillisecondCounter())));
+                    waitToWrite (pipe, getWaitingTime (timeoutEnd));
                 else
                     return -1;
 
@@ -198,6 +192,17 @@ private:
     static bool hasExpired (uint32 timeoutEnd)
     {
         return timeoutEnd != 0 && Time::getMillisecondCounter() >= timeoutEnd;
+    }
+
+    static int getWaitingTime (uint32 timeoutEnd)
+    {
+        constexpr auto maxWaitingTime = 30;
+
+        if (timeoutEnd == 0)
+            return maxWaitingTime;
+
+        // A negative time means no timeout, so this must be 0 if the timeout has already expired
+        return jlimit (0, maxWaitingTime, (int) (timeoutEnd - Time::getMillisecondCounter()));
     }
 
     detail::PosixFileDescriptor openFifo (const String& name, int flags, uint32 timeoutEnd) const
