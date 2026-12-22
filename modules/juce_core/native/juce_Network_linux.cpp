@@ -271,7 +271,14 @@ public:
             HeapBlock<char> temp (skipBufferSize);
 
             while (numBytesToSkip > 0 && ! isExhausted())
-                numBytesToSkip -= read (temp, (int) jmin (numBytesToSkip, (int64) skipBufferSize));
+            {
+                const auto numRead = read (temp, (int) jmin (numBytesToSkip, (int64) skipBufferSize));
+
+                if (numRead == 0 && ! isExhausted())
+                    return false; // (timeout)
+
+                numBytesToSkip -= numRead;
+            }
         }
 
         return true;
@@ -386,6 +393,13 @@ private:
         int receiveBufferSize = 16384;
         setsockopt (socketHandle.get(), SOL_SOCKET, SO_RCVBUF, (char*) &receiveBufferSize, sizeof (receiveBufferSize));
         setsockopt (socketHandle.get(), SOL_SOCKET, SO_KEEPALIVE, nullptr, 0);
+
+        if (0 < timeOutMs)
+        {
+            // A read has to give up if the server stops sending partway through the data
+            const timeval timeout { timeOutMs / 1000, (timeOutMs % 1000) * 1000 };
+            setsockopt (socketHandle.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof (timeout));
+        }
 
       #if JUCE_MAC
         setsockopt (socketHandle.get(), SOL_SOCKET, SO_NOSIGPIPE, 0, 0);
