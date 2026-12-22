@@ -638,8 +638,21 @@ void WaylandWindowSystem::dispatchPendingEvents()
             return;
     }
 
-    // read_events consumes the read intention even on failure, so no cancel_read here.
-    const auto readResult = symbols->wl_display_read_events (displayPtr);
+    const auto readResult = std::invoke ([&]
+    {
+        pollfd displayFd { symbols->wl_display_get_fd (displayPtr), POLLIN, 0 };
+
+        // Reading blocks until every thread that is prepared to read has read or given up, so it can
+        // only be done when there is something to read. Another thread may have read the events already.
+        if (poll (&displayFd, 1, 0) <= 0)
+        {
+            symbols->wl_display_cancel_read (displayPtr);
+            return 0;
+        }
+
+        // read_events consumes the read intention even on failure, so no cancel_read here.
+        return symbols->wl_display_read_events (displayPtr);
+    });
 
     if (connectionFailedAfter (readResult))
         return;
