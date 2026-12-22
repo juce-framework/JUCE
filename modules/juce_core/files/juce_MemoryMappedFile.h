@@ -115,8 +115,6 @@ private:
 
    #if JUCE_WINDOWS
     void* fileHandle = nullptr;
-   #else
-    int fileHandle = 0;
    #endif
 
     void openInternal (const File&, AccessMode, bool);
