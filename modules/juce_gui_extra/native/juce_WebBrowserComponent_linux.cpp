@@ -797,6 +797,10 @@ public:
     {
         CommandReceiver::setBlocking (outChannel, true);
 
+        // If WebKit's own processes inherited these, the channels would stay open after this process has died
+        for (const auto channel : { outChannel, receiver.getFd() })
+            fcntl (channel, F_SETFD, FD_CLOEXEC);
+
         {
             const ScopeGuard scope { [this] { CommandReceiver::setBlocking (receiver.getFd(), false); } };
             CommandReceiver::setBlocking (receiver.getFd(), true);
@@ -1560,24 +1564,31 @@ public:
         if (! webKitIsAvailable)
             return;
 
+        int threadControl[2];
+
+        if (pipe2 (threadControl, O_CLOEXEC) != 0)
+        {
+            jassertfalse;
+            return;
+        }
+
+        threadControlReader.reset (threadControl[0]);
+        threadControlWriter.reset (threadControl[1]);
+
         launchChild();
 
         if (childProcess == 0)
             return;
 
-        [[maybe_unused]] auto ret = pipe (threadControl);
-
-        jassert (ret == 0);
-
-        CommandReceiver::setBlocking (inChannel,        true);
-        CommandReceiver::setBlocking (outChannel,       true);
-        CommandReceiver::setBlocking (threadControl[0], false);
-        CommandReceiver::setBlocking (threadControl[1], true);
+        CommandReceiver::setBlocking (inChannel.get(),           true);
+        CommandReceiver::setBlocking (outChannel.get(),          true);
+        CommandReceiver::setBlocking (threadControlReader.get(), false);
+        CommandReceiver::setBlocking (threadControlWriter.get(), true);
 
         sendCommand ("init", *ToVar::convert (initialisationData));
 
         unsigned long windowHandle;
-        auto actual = read (inChannel, &windowHandle, sizeof (windowHandle));
+        auto actual = read (inChannel.get(), &windowHandle, sizeof (windowHandle));
 
         if (actual != (ssize_t) sizeof (windowHandle))
         {
@@ -1585,10 +1596,10 @@ public:
             return;
         }
 
-        receiver = std::make_unique<CommandReceiver> (static_cast<Responder*> (this), inChannel);
+        receiver = std::make_unique<CommandReceiver> (static_cast<Responder*> (this), inChannel.get());
 
-        pfds.push_back ({ threadControl[0],  POLLIN, 0 });
-        pfds.push_back ({ receiver->getFd(), POLLIN, 0 });
+        pfds.push_back ({ threadControlReader.get(), POLLIN, 0 });
+        pfds.push_back ({ receiver->getFd(),         POLLIN, 0 });
 
         startThread();
 
@@ -1610,7 +1621,7 @@ public:
 
             for (;;)
             {
-                ret = write (threadControl[1], &ignore, 1);
+                ret = write (threadControlWriter.get(), &ignore, 1);
 
                 if (ret != -1 || errno != EINTR)
                     break;
@@ -1658,7 +1669,7 @@ private:
     void sendCommand (const String& command, const var& params, Span<const std::byte> payload = {}) const
     {
         if (childProcess != 0)
-            CommandReceiver::sendCommand (outChannel, command, params, payload);
+            CommandReceiver::sendCommand (outChannel.get(), command, params, payload);
     }
 
     void failEvaluationCallbacks()
@@ -1704,18 +1715,35 @@ private:
             }
 
             childProcess = 0;
+
+            inChannel.reset();
+            outChannel.reset();
+            threadControlReader.reset();
+            threadControlWriter.reset();
         }
     }
 
     void launchChild()
     {
-        int inPipe[2], outPipe[2];
+        int fromChild[2], toChild[2];
 
-        [[maybe_unused]] auto ret = pipe (inPipe);
-        jassert (ret == 0);
+        if (pipe2 (fromChild, O_CLOEXEC) != 0)
+        {
+            jassertfalse;
+            return;
+        }
 
-        ret = pipe (outPipe);
-        jassert (ret == 0);
+        inChannel.reset (fromChild[0]);
+        const detail::PosixFileDescriptor childOutChannel { fromChild[1] };
+
+        if (pipe2 (toChild, O_CLOEXEC) != 0)
+        {
+            jassertfalse;
+            return;
+        }
+
+        outChannel.reset (toChild[1]);
+        const detail::PosixFileDescriptor childInChannel { toChild[0] };
 
         std::vector<String> arguments;
 
@@ -1743,8 +1771,8 @@ private:
 
         arguments.emplace_back (File::getSpecialLocation (File::currentExecutableFile).getFullPathName());
         arguments.emplace_back ("--juce-gtkwebkitfork-child");
-        arguments.emplace_back (outPipe[0]);
-        arguments.emplace_back (inPipe [1]);
+        arguments.emplace_back (childInChannel.get());
+        arguments.emplace_back (childOutChannel.get());
 
         if (userAgent.isNotEmpty())
             arguments.emplace_back (userAgent);
@@ -1759,8 +1787,11 @@ private:
 
         if (pid == 0)
         {
-            close (inPipe[0]);
-            close (outPipe[1]);
+            inChannel.reset();
+            outChannel.reset();
+
+            for (const auto channel : { childInChannel.get(), childOutChannel.get() })
+                fcntl (channel, F_SETFD, 0);
 
             if (JUCEApplicationBase::isStandaloneApp())
             {
@@ -1782,12 +1813,6 @@ private:
 
             _exit (EXIT_FAILURE);
         }
-
-        close (inPipe[1]);
-        close (outPipe[0]);
-
-        inChannel  = inPipe[0];
-        outChannel = outPipe[1];
 
         if (0 < pid)
             childProcess = pid;
@@ -1815,7 +1840,7 @@ private:
     bool shouldExit()
     {
         char ignore;
-        auto result = read (threadControl[0], &ignore, 1);
+        auto result = read (threadControlReader.get(), &ignore, 1);
 
         return (result != -1 || (errno != EAGAIN && errno != EWOULDBLOCK));
     }
@@ -1888,8 +1913,8 @@ private:
     WebBrowserComponent& browser;
     String userAgent;
     std::unique_ptr<CommandReceiver> receiver;
-    int childProcess = 0, inChannel = 0, outChannel = 0;
-    int threadControl[2];
+    int childProcess = 0;
+    detail::PosixFileDescriptor inChannel, outChannel, threadControlReader, threadControlWriter;
     std::unique_ptr<XEmbedComponent> xembed;
     std::shared_ptr<int> livenessProbe = std::make_shared<int> (0);
     std::vector<pollfd> pfds;
