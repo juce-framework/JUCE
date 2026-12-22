@@ -948,19 +948,28 @@ struct AlsaMidiHelpers
         ListenerList<ump::DisconnectionListener> disconnectCallbacks;
         int midiVersion = std::invoke ([&]() -> int
         {
-            if (! connected.has_value())
-                return SND_SEQ_CLIENT_UMP_MIDI_2_0;
-
-            snd_seq_client_info_t* info{};
-            snd_seq_client_info_alloca (&info);
-
-            if (snd_seq_get_any_client_info (client->getSequencer(), connected->client, info) != 0)
-                return SND_SEQ_CLIENT_LEGACY_MIDI;
-
             if (snd_seq_client_info_get_midi_version == nullptr)
                 return SND_SEQ_CLIENT_LEGACY_MIDI;
 
-            return snd_seq_client_info_get_midi_version (info);
+            const auto getClientMidiVersion = [&] (int clientId) -> int
+            {
+                snd_seq_client_info_t* info{};
+                snd_seq_client_info_alloca (&info);
+
+                if (snd_seq_get_any_client_info (client->getSequencer(), clientId, info) != 0)
+                    return SND_SEQ_CLIENT_LEGACY_MIDI;
+
+                return snd_seq_client_info_get_midi_version (info);
+            };
+
+            // Only a UMP client can send UMP events, and the kernel may not allow this client to be one
+            if (getClientMidiVersion (client->getClientId()) == SND_SEQ_CLIENT_LEGACY_MIDI)
+                return SND_SEQ_CLIENT_LEGACY_MIDI;
+
+            if (! connected.has_value())
+                return SND_SEQ_CLIENT_UMP_MIDI_2_0;
+
+            return getClientMidiVersion (connected->client);
         });
 
         JUCE_DECLARE_NON_COPYABLE (Port)
