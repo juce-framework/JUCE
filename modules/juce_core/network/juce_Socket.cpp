@@ -82,6 +82,43 @@ namespace SocketHelpers
         return isPositiveAndBelow (port, 65536);
     }
 
+   #if ! (JUCE_LINUX || JUCE_BSD || JUCE_ANDROID)
+    static SocketHandle disableInheritance (SocketHandle handle) noexcept
+    {
+        if (handle != invalidSocket)
+        {
+           #if JUCE_WINDOWS
+            SetHandleInformation (reinterpret_cast<HANDLE> (handle), HANDLE_FLAG_INHERIT, 0);
+           #else
+            fcntl (handle, F_SETFD, FD_CLOEXEC);
+           #endif
+        }
+
+        return handle;
+    }
+   #endif
+
+    static SocketHandle createSocket (int family, int type) noexcept
+    {
+       #if JUCE_LINUX || JUCE_BSD || JUCE_ANDROID
+        return socket (family, type | SOCK_CLOEXEC, 0);
+       #else
+        return disableInheritance (socket (family, type, 0));
+       #endif
+    }
+
+    static SocketHandle acceptConnection (SocketHandle listener, sockaddr_storage& address) noexcept
+    {
+        auto* addr = reinterpret_cast<sockaddr*> (&address);
+        auto length = (juce_socklen_t) sizeof (address);
+
+       #if JUCE_LINUX || JUCE_BSD || JUCE_ANDROID
+        return accept4 (listener, addr, &length, SOCK_CLOEXEC);
+       #else
+        return disableInheritance (accept (listener, addr, &length));
+       #endif
+    }
+
     template <typename Type>
     static bool setOption (SocketHandle handle, int mode, int property, Type value) noexcept
     {
@@ -463,7 +500,7 @@ namespace SocketHelpers
         {
             for (auto* i = info.get(); i != nullptr; i = i->ai_next)
             {
-                auto newHandle = socket (i->ai_family, i->ai_socktype, 0);
+                auto newHandle = createSocket (i->ai_family, i->ai_socktype);
 
                 if (newHandle != invalidSocket)
                 {
@@ -658,7 +695,7 @@ bool StreamingSocket::createListener (int newPortNumber, const String& localHost
     portNumber = newPortNumber;
     isListener = true;
 
-    handle = (int) socket (AF_INET, SOCK_STREAM, 0);
+    handle = (int) SocketHelpers::createSocket (AF_INET, SOCK_STREAM);
 
     if (handle < 0)
         return false;
@@ -687,8 +724,7 @@ StreamingSocket* StreamingSocket::waitForNextConnection() const
     if (connected && isListener)
     {
         struct sockaddr_storage address;
-        juce_socklen_t len = sizeof (address);
-        auto newSocket = (int) accept ((SocketHandle) handle.load(), (struct sockaddr*) &address, &len);
+        auto newSocket = (int) SocketHelpers::acceptConnection ((SocketHandle) handle.load(), address);
 
         if (newSocket >= 0 && connected)
             return new StreamingSocket (inet_ntoa (((struct sockaddr_in*) &address)->sin_addr),
@@ -727,7 +763,7 @@ DatagramSocket::DatagramSocket (bool canBroadcast, const SocketOptions& optionsI
 {
     SocketHelpers::initSockets();
 
-    handle = (int) socket (AF_INET, SOCK_DGRAM, 0);
+    handle = (int) SocketHelpers::createSocket (AF_INET, SOCK_DGRAM);
 
     if (handle >= 0)
     {
@@ -992,6 +1028,68 @@ struct SocketTests final : public UnitTest
             DatagramSocket socket;
             expectEquals (socket.write ({}, portNum, "x", 1), -1);
         }
+
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX || JUCE_BSD
+        beginTest ("Closing a StreamingSocket takes effect while a child process is running");
+        {
+            StreamingSocket listener;
+            expect (listener.createListener (0, localHost.toString()));
+            const auto port = listener.getBoundPort();
+
+            StreamingSocket client;
+            expect (client.connect (localHost.toString(), port, 5000));
+
+            std::unique_ptr<StreamingSocket> server { listener.waitForNextConnection() };
+            expect (server != nullptr);
+
+            ChildProcess child;
+           #if JUCE_WINDOWS
+            expect (child.start ("ping -n 30 127.0.0.1"));
+           #else
+            expect (child.start (StringArray { "/bin/sh", "-c", "echo started; exec sleep 30" }));
+           #endif
+
+            // A forked process keeps its parent's sockets until it runs its own program
+            char output = 0;
+            expectEquals (child.readProcessOutput (&output, 1), 1);
+
+            server.reset();
+            char received = 0;
+            expectEquals (client.waitUntilReady (true, 5000), 1);
+            expectLessOrEqual (client.read (&received, 1, false), 0);
+
+            listener.close();
+            expect (! StreamingSocket{}.connect (localHost.toString(), port, 5000));
+
+            child.kill();
+        }
+       #endif
+
+       #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
+        beginTest ("Child processes don't inherit sockets");
+        {
+            const auto findInheritedSockets = []
+            {
+                ChildProcess child;
+                child.start (StringArray { "/bin/sh", "-c", "for f in /dev/fd/*; do if [ -S \"$f\" ]; then echo \"$f\"; fi; done" });
+                return child.readAllProcessOutput();
+            };
+
+            const auto initialSockets = findInheritedSockets();
+
+            StreamingSocket listener;
+            expect (listener.createListener (0, localHost.toString()));
+
+            StreamingSocket client;
+            expect (client.connect (localHost.toString(), listener.getBoundPort(), 5000));
+
+            const std::unique_ptr<StreamingSocket> server { listener.waitForNextConnection() };
+            expect (server != nullptr);
+
+            const DatagramSocket datagramSocket;
+            expectEquals (findInheritedSockets(), initialSockets);
+        }
+       #endif
     }
 };
 
