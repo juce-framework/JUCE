@@ -43,6 +43,10 @@ namespace juce
 
     To compile this, you'll need to set the JUCE_USE_FLAC flag.
 
+    Readers store Vorbis comment fields in AudioFormatReader::metadataValues using
+    the field names from the file. Field names are compared case-insensitively;
+    if a field occurs more than once, the last value is retained.
+
     @see AudioFormat
 
     @tags{Audio}
