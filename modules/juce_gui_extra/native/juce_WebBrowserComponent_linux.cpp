@@ -1471,9 +1471,18 @@ public:
     {
         evaluationCallbacks.push_back (std::move (callback));
 
-        CommandReceiver::sendCommand (outChannel,
-                                      "evaluateJavascript",
-                                      *ToVar::convert (EvaluateJavascriptParams { script, callback != nullptr }));
+        if (childProcess == 0)
+        {
+            MessageManager::callAsync ([liveness = std::weak_ptr (livenessProbe), this]
+                                       {
+                                           if (liveness.lock() != nullptr)
+                                               failEvaluationCallbacks();
+                                       });
+
+            return;
+        }
+
+        sendCommand ("evaluateJavascript", *ToVar::convert (EvaluateJavascriptParams { script, callback != nullptr }));
     }
 
     void handleJavascriptEvaluationCallback (const var& paramsIn)
@@ -1531,10 +1540,9 @@ public:
             jassert (response->data.empty());
         }
 
-        CommandReceiver::sendCommand (outChannel,
-                                      ResourceRequestResponse::key,
-                                      *ToVar::convert (ResourceRequestResponse { params->requestId, response }),
-                                      rawData);
+        sendCommand (ResourceRequestResponse::key,
+                     *ToVar::convert (ResourceRequestResponse { params->requestId, response }),
+                     rawData);
     }
 
     void setWebViewSize (int, int) override
@@ -1554,6 +1562,9 @@ public:
 
         launchChild();
 
+        if (childProcess == 0)
+            return;
+
         [[maybe_unused]] auto ret = pipe (threadControl);
 
         jassert (ret == 0);
@@ -1563,7 +1574,7 @@ public:
         CommandReceiver::setBlocking (threadControl[0], false);
         CommandReceiver::setBlocking (threadControl[1], true);
 
-        CommandReceiver::sendCommand (outChannel, "init", *ToVar::convert (initialisationData));
+        sendCommand ("init", *ToVar::convert (initialisationData));
 
         unsigned long windowHandle;
         auto actual = read (inChannel, &windowHandle, sizeof (windowHandle));
@@ -1611,7 +1622,7 @@ public:
 
         if (childProcess != 0)
         {
-            CommandReceiver::sendCommand (outChannel, "quit", {});
+            sendCommand ("quit", {});
             killChild();
         }
     }
@@ -1619,9 +1630,6 @@ public:
     //==============================================================================
     void goToURL (const String& url, const StringArray* headers, const MemoryBlock* postData) override
     {
-        if (! webKitIsAvailable)
-            return;
-
         DynamicObject::Ptr params = new DynamicObject;
 
         params->setProperty ("url", url);
@@ -1632,13 +1640,13 @@ public:
         if (postData != nullptr)
             params->setProperty ("postData", var (*postData));
 
-        CommandReceiver::sendCommand (outChannel, "goToURL", var (params.get()));
+        sendCommand ("goToURL", var (params.get()));
     }
 
-    void goBack() override    { if (webKitIsAvailable) CommandReceiver::sendCommand (outChannel, "goBack",    {}); }
-    void goForward() override { if (webKitIsAvailable) CommandReceiver::sendCommand (outChannel, "goForward", {}); }
-    void refresh() override   { if (webKitIsAvailable) CommandReceiver::sendCommand (outChannel, "refresh",   {}); }
-    void stop() override      { if (webKitIsAvailable) CommandReceiver::sendCommand (outChannel, "stop",      {}); }
+    void goBack() override    { sendCommand ("goBack",    {}); }
+    void goForward() override { sendCommand ("goForward", {}); }
+    void refresh() override   { sendCommand ("refresh",   {}); }
+    void stop() override      { sendCommand ("stop",      {}); }
 
     void resized()
     {
@@ -1647,6 +1655,27 @@ public:
     }
 
 private:
+    void sendCommand (const String& command, const var& params, Span<const std::byte> payload = {}) const
+    {
+        if (childProcess != 0)
+            CommandReceiver::sendCommand (outChannel, command, params, payload);
+    }
+
+    void failEvaluationCallbacks()
+    {
+        using Error = EvaluationResult::Error;
+
+        const std::weak_ptr liveness { livenessProbe };
+
+        for (const auto& callback : std::exchange (evaluationCallbacks, {}))
+        {
+            NullCheckedInvocation::invoke (callback, EvaluationResult { Error { Error::Type::unknown, {} } });
+
+            if (liveness.expired())
+                return;
+        }
+    }
+
     //==============================================================================
     void killChild()
     {
@@ -1760,7 +1789,8 @@ private:
         inChannel  = inPipe[0];
         outChannel = outPipe[1];
 
-        childProcess = pid;
+        if (0 < pid)
+            childProcess = pid;
     }
 
     void run() override
@@ -1827,7 +1857,7 @@ private:
             params->setProperty ("decision_id", decision_id);
             params->setProperty ("allow", allow);
 
-            CommandReceiver::sendCommand (outChannel, "decision", var (params.get()));
+            sendCommand ("decision", var (params.get()));
         }
     }
 
