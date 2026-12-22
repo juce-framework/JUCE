@@ -613,18 +613,20 @@ private:
     {
         auto* data = reinterpret_cast<const std::byte*> (dataIn);
 
-        while (true)
+        while (0 < numBytes)
         {
             const auto bytesWritten = write (channel, data, numBytes);
 
-            if (bytesWritten != -1 || errno != EINTR)
-                break;
-
-            if (bytesWritten >= 0)
+            if (bytesWritten < 0)
             {
-                data += bytesWritten;
-                numBytes -= (size_t) bytesWritten;
+                if (errno == EINTR)
+                    continue;
+
+                break;
             }
+
+            data += bytesWritten;
+            numBytes -= (size_t) bytesWritten;
         }
     }
 
