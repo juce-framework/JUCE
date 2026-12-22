@@ -1648,26 +1648,23 @@ private:
         {
             xembed = nullptr;
 
-            int status = 0, result = 0;
+            // An error means that the process has already been reaped, so its id may belong to another one
+            const auto hasExited = [this] { return waitpid (childProcess, nullptr, WNOHANG) != 0; };
 
-            result = waitpid (childProcess, &status, WNOHANG);
-            for (int i = 0; i < 15 && (! WIFEXITED (status) || result != childProcess); ++i)
+            auto exited = hasExited();
+
+            for (int i = 0; i < 15 && ! exited; ++i)
             {
                 Thread::sleep (100);
-                result = waitpid (childProcess, &status, WNOHANG);
+                exited = hasExited();
             }
 
-            // clean-up any zombies
-            status = 0;
-            if (! WIFEXITED (status) || result != childProcess)
+            if (! exited)
             {
-                for (;;)
-                {
-                    kill (childProcess, SIGTERM);
-                    waitpid (childProcess, &status, 0);
+                kill (childProcess, SIGTERM);
 
-                    if (WIFEXITED (status) || WIFSIGNALED (status) || WIFSTOPPED (status))
-                        break;
+                while (waitpid (childProcess, nullptr, 0) < 0 && errno == EINTR)
+                {
                 }
             }
 
