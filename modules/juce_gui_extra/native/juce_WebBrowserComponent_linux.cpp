@@ -1745,7 +1745,7 @@ private:
                #endif
             }
 
-            exit (0);
+            _exit (EXIT_FAILURE);
         }
 
         close (inPipe[1]);
