@@ -1456,16 +1456,6 @@ public:
             env->CallVoidMethod (viewGroup, AndroidViewManager.updateViewLayout, view.get(), windowLayoutParams.get());
         }
 
-        auto activity = getCurrentOrMainActivity();
-
-        const LocalRef window { env->CallObjectMethod (activity, AndroidActivity.getWindow) };
-        const LocalRef decorView { env->CallObjectMethod (window, AndroidWindow.getDecorView) };
-        const auto listener = CreateJavaInterface (new ViewWindowInsetsListener,
-                                                   "android/view/View$OnApplyWindowInsetsListener");
-        env->CallVoidMethod (decorView,
-                             AndroidView.setOnApplyWindowInsetsListener,
-                             listener.get());
-
         if (isFocused())
             handleFocusGain();
     }
@@ -1473,13 +1463,6 @@ public:
     ~AndroidComponentPeer() override
     {
         auto* env = getEnv();
-
-        auto activity = getCurrentOrMainActivity();
-
-        const LocalRef window { env->CallObjectMethod (activity, AndroidActivity.getWindow) };
-        const LocalRef decorView { env->CallObjectMethod (window, AndroidWindow.getDecorView) };
-
-        env->CallVoidMethod (decorView, AndroidView.setOnApplyWindowInsetsListener, (jobject) nullptr);
 
         env->CallVoidMethod (view, ComponentPeerView.clear);
         frontWindow = nullptr;
@@ -2479,6 +2462,34 @@ private:
         }
     };
 
+    // A view holds a single insets listener, so there must only be one instance of this at a time.
+    class DecorViewInsetsListener final
+    {
+    public:
+        DecorViewInsetsListener()
+        {
+            getEnv()->CallVoidMethod (decorView,
+                                      AndroidView.setOnApplyWindowInsetsListener,
+                                      CreateJavaInterface (new ViewWindowInsetsListener,
+                                                           "android/view/View$OnApplyWindowInsetsListener").get());
+        }
+
+        ~DecorViewInsetsListener()
+        {
+            getEnv()->CallVoidMethod (decorView, AndroidView.setOnApplyWindowInsetsListener, (jobject) nullptr);
+        }
+
+    private:
+        GlobalRef decorView { std::invoke ([]
+        {
+            auto* env = getEnv();
+            const LocalRef window { env->CallObjectMethod (getCurrentOrMainActivity(), AndroidActivity.getWindow) };
+            return LocalRef { env->CallObjectMethod (window, AndroidWindow.getDecorView) };
+        }) };
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DecorViewInsetsListener)
+    };
+
     //==============================================================================
     struct PreallocatedImage final : public ImagePixelData
     {
@@ -2618,6 +2629,7 @@ private:
     GlobalRef view, viewGroup, buffer, activityWindow;
     bool userDidSupplyParent = false, fullScreen = false, navBarsHidden = false;
     int sizeAllocated = 0;
+    SharedResourcePointer<DecorViewInsetsListener> decorViewInsetsListener;
 
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AndroidComponentPeer)
