@@ -634,7 +634,7 @@ private:
             return;
 
         const auto object = JSON::fromString (String { CharPointer_UTF8 { buffer.getData() },
-                                                       lengthsBuffer.getJsonLength() });
+                                                       CharPointer_UTF8 { buffer.getData() + lengthsBuffer.getJsonLength() } });
 
         if (object.isVoid())
             return;
