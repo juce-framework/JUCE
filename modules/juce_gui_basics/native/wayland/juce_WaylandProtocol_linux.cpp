@@ -1275,6 +1275,11 @@ xdg_popup* xdgSurfaceGetPopup (xdg_surface* surface, xdg_surface* parent, xdg_po
                                                                                            positioner));
 }
 
+void xdgSurfaceSetWindowGeometry (xdg_surface* surface, int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (surface), toUnderlyingType (XdgSurfaceRequest::setWindowGeometry), nullptr, getVersion (proxy (surface)), 0, x, y, width, height);
+}
+
 void xdgSurfaceAckConfigure (xdg_surface* surface, uint32_t serial)
 {
     WaylandClientSymbols::getInstance()->wl_proxy_marshal_flags (proxy (surface), toUnderlyingType (XdgSurfaceRequest::ackConfigure), nullptr, getVersion (proxy (surface)), 0, serial);

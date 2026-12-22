@@ -255,6 +255,18 @@ public:
     void popupGrabStarted (Component&) override                                {}
     void popupGrabEnded() override                                             {}
 
+    void contentWillBeCommitted (int contentWidth, int contentHeight) override
+    {
+        if (committedContentWidth == contentWidth && committedContentHeight == contentHeight)
+            return;
+
+        committedContentWidth = contentWidth;
+        committedContentHeight = contentHeight;
+
+        // The compositor would otherwise include the subsurfaces in the size of the window
+        WaylandProtocol::xdgSurfaceSetWindowGeometry (xdgSurface.get(), 0, 0, contentWidth, contentHeight);
+    }
+
     void show() override
     {
         if (hasRequestedShow)
@@ -397,6 +409,7 @@ private:
     std::optional<uint32_t> lastConfigureSerial;
     uint32_t lastConfigureStates = 0;
     ComponentPeer::OptionalBorderSize frameSize { BorderSize<int>() };
+    int committedContentWidth = 0, committedContentHeight = 0;
     bool hasRequestedShow = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (XdgShellToplevel)
@@ -496,6 +509,9 @@ public:
         // Libdecor uses its plugin's border sizes internally, but its public API does not expose them.
         return {};
     }
+
+    // libdecor sets the size of the window, which includes the decorations
+    void contentWillBeCommitted (int, int) override {}
 
     xdg_surface* getXdgSurface() const override
     {

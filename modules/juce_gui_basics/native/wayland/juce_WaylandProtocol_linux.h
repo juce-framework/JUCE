@@ -434,6 +434,7 @@ xdg_surface* xdgWmBaseGetXdgSurface (xdg_wm_base*, wl_surface*);
 int xdgSurfaceAddListener (xdg_surface*, const xdg_surface_listener*, void*);
 xdg_toplevel* xdgSurfaceGetToplevel (xdg_surface*);
 xdg_popup* xdgSurfaceGetPopup (xdg_surface*, xdg_surface* parent, xdg_positioner*);
+void xdgSurfaceSetWindowGeometry (xdg_surface*, int32_t x, int32_t y, int32_t width, int32_t height);
 void xdgSurfaceAckConfigure (xdg_surface*, uint32_t serial);
 void xdgSurfaceDestroy (xdg_surface*);
 

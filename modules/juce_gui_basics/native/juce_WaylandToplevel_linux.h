@@ -109,6 +109,10 @@ public:
     virtual void requestInteractiveResize (wl_seat&, uint32_t serial, uint32_t resizeEdge) = 0;
 
     virtual void contentResized (Point<int> contentSize) = 0;
+
+    // The size of the content that the next commit shows, in surface coordinates
+    virtual void contentWillBeCommitted (int contentWidth, int contentHeight) = 0;
+
     virtual xdg_surface* getXdgSurface() const = 0;
     virtual xdg_toplevel* getXdgToplevel() const = 0;
     virtual Rectangle<int> getPopupParentBounds (Rectangle<int> contentBounds) const = 0;

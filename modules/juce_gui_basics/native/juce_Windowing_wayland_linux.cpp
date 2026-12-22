@@ -1185,6 +1185,12 @@ private:
         for (const auto& region : damageRegions)
             WaylandProtocol::wlSurfaceDamageBuffer (surface.get(), region.getX(), region.getY(), region.getWidth(), region.getHeight());
 
+        if (auto* toplevel = getToplevel())
+        {
+            const auto contentSize = getSurfaceContentSize();
+            toplevel->contentWillBeCommitted (contentSize.x, contentSize.y);
+        }
+
         const auto wasMapped = attachedGeometry.has_value();
         requestFrameCallback();
         commitSurface();
