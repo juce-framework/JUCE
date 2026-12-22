@@ -347,8 +347,16 @@ JustifiedText::JustifiedText (const SimpleShapedText* t, const ShapedTextOptions
     const auto effectiveLength = options.getTrailingWhitespacesShouldFit() ? lastLineLengths.total
                                                                            : lastLineLengths.withoutTrailingWhitespaces;
 
-    if (! options.getWordWrapWidth().has_value()
-        || effectiveLength <= *options.getWordWrapWidth() + maxWidthTolerance)
+    const auto lastLineFits = ! options.getWordWrapWidth().has_value()
+                              || effectiveLength <= *options.getWordWrapWidth() + maxWidthTolerance;
+
+    // When the line limit left out the text following a line break the last line may fit, but it
+    // still needs an ellipsis to show that the text has been truncated. In that case the last line
+    // ends with the line break, which the ellipsis takes the place of.
+    const auto needsEllipsisForTextBeyondLineLimit = shapedText.hasTextBeyondLineLimit()
+                                                     && options.getEllipsis().isNotEmpty();
+
+    if (lastLineFits && ! needsEllipsisForTextBeyondLineLimit)
         return;
 
     const auto cutoffAtFront = lastLineMetrics.value.anchor.getX() < 0.0f - maxWidthTolerance;

@@ -318,6 +318,12 @@ public:
 
     const auto& getGlyphLookup() const { return glyphLookup; }
 
+    /*  Returns true if reaching the maximum number of lines left out some of the text following
+        a line break, other than whitespace. Text that is left out this way isn't shaped, so the
+        last line doesn't necessarily exceed the word wrap width.
+    */
+    bool hasTextBeyondLineLimit() const { return textBeyondLineLimit; }
+
 private:
     void shape (const String& data,
                 const ShapedTextOptions& options);
@@ -328,6 +334,7 @@ private:
     detail::Ranges lineTextRanges;
     detail::RangedValues<Font> resolvedFonts;
     detail::RangedValues<GlyphLookupEntry> glyphLookup;
+    bool textBeyondLineLimit = false;
 
     JUCE_LEAK_DETECTOR (SimpleShapedText)
 };

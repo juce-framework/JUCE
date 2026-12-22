@@ -1341,7 +1341,10 @@ void SimpleShapedText::shape (const String& data,
         foldLinesBeyondLineLimit (lineData, (size_t) options.getMaxNumLines() - lineNumbersForGlyphRanges.size());
 
         if (lineNumbersForGlyphRanges.size() >= (size_t) options.getMaxNumLines())
+        {
+            textBeyondLineLimit = data.substring ((int) lineRange.getStart()).containsNonWhitespaceChars();
             break;
+        }
 
         for (const auto& line : lineData)
         {
