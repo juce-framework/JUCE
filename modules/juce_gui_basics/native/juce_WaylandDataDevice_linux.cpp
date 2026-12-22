@@ -92,6 +92,12 @@ namespace
         }
     }
 
+    bool setNonBlocking (int fd)
+    {
+        const auto flags = fcntl (fd, F_GETFL);
+        return 0 <= flags && fcntl (fd, F_SETFL, flags | O_NONBLOCK) == 0;
+    }
+
     // A Wayland recipient may close its pipe while data is being sent. Block SIGPIPE only around
     // this write so cancellation cannot terminate the host or change its process-wide disposition.
     ssize_t writeWithoutSigpipe (int fd, const void* data, size_t size)
@@ -121,38 +127,6 @@ namespace
         errno = writeError;
         return result;
     }
-}
-
-//==============================================================================
-WaylandDataDevice::FileDescriptor& WaylandDataDevice::FileDescriptor::operator= (FileDescriptor&& other) noexcept
-{
-    reset (other.release());
-    return *this;
-}
-
-WaylandDataDevice::FileDescriptor::~FileDescriptor()
-{
-    reset();
-}
-
-void WaylandDataDevice::FileDescriptor::reset (int fdIn)
-{
-    if (fd >= 0)
-        close (fd);
-
-    fd = fdIn;
-}
-
-bool WaylandDataDevice::FileDescriptor::setCloseOnExec()
-{
-    const auto flags = fcntl (fd, F_GETFD);
-    return flags >= 0 && fcntl (fd, F_SETFD, flags | FD_CLOEXEC) == 0;
-}
-
-bool WaylandDataDevice::FileDescriptor::setNonBlocking()
-{
-    const auto flags = fcntl (fd, F_GETFL);
-    return flags >= 0 && fcntl (fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
 //==============================================================================
@@ -291,15 +265,13 @@ std::optional<std::pair<WaylandDataDevice::FileDescriptor, WaylandDataDevice::Fi
 {
     int fds[2] { -1, -1 };
 
-    if (pipe (fds) != 0)
+    if (pipe2 (fds, O_CLOEXEC) != 0)
         return std::nullopt;
 
     FileDescriptor readEnd { fds[0] };
     FileDescriptor writeEnd { fds[1] };
 
-    if (! readEnd.setCloseOnExec()
-        || ! writeEnd.setCloseOnExec()
-        || ! readEnd.setNonBlocking())
+    if (! setNonBlocking (readEnd.get()))
         return std::nullopt;
 
     return std::make_pair (std::move (readEnd), std::move (writeEnd));
@@ -864,8 +836,8 @@ void WaylandDataDevice::beginWrite (FileDescriptor descriptor, const MemoryBlock
 {
     if (descriptor.get() < 0
         || content.isEmpty()
-        || ! descriptor.setCloseOnExec()
-        || ! descriptor.setNonBlocking())
+        || fcntl (descriptor.get(), F_SETFD, FD_CLOEXEC) != 0
+        || ! setNonBlocking (descriptor.get()))
         return;
 
     const auto fd = descriptor.get();

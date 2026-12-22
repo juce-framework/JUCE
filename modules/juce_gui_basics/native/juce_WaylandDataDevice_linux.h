@@ -78,26 +78,7 @@ public:
                                std::function<void()> callback);
 
 private:
-    class FileDescriptor final
-    {
-    public:
-        FileDescriptor() = default;
-        explicit FileDescriptor (int fdIn) : fd (fdIn) {}
-        FileDescriptor (FileDescriptor&& other) noexcept : fd (std::exchange (other.fd, -1)) {}
-        FileDescriptor& operator= (FileDescriptor&& other) noexcept;
-        ~FileDescriptor();
-
-        int get() const noexcept       { return fd; }
-        int release() noexcept         { return std::exchange (fd, -1); }
-        void reset (int fdIn = -1);
-        [[nodiscard]] bool setCloseOnExec();
-        [[nodiscard]] bool setNonBlocking();
-
-    private:
-        int fd = -1;
-
-        JUCE_DECLARE_NON_COPYABLE (FileDescriptor)
-    };
+    using FileDescriptor = detail::PosixFileDescriptor;
 
     using DataDeviceHandle = std::unique_ptr<wl_data_device,
                                              FunctionPointerDestructor<WaylandProtocol::destroyDataDevice>>;
