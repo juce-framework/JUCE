@@ -1166,18 +1166,13 @@ public:
             return false;
 
         int childState = 0;
-        auto pid = waitpid (childPID, &childState, WNOHANG);
+        const auto pid = waitpid (childPID, &childState, WNOHANG);
 
-        if (pid == 0)
-            return true;
-
-        if (WIFEXITED (childState))
-        {
+        // The state is only reported once, so later calls must not replace the exit code
+        if (0 < pid && WIFEXITED (childState))
             exitCode = WEXITSTATUS (childState);
-            return false;
-        }
 
-        return ! WIFSIGNALED (childState);
+        return pid == 0;
     }
 
     int read (void* dest, int numBytes) noexcept
@@ -1223,22 +1218,10 @@ public:
 
     uint32 getExitCode() noexcept
     {
-        if (exitCode >= 0)
-            return (uint32) exitCode;
+        if (exitCode < 0 && isRunning())
+            return 0;
 
-        if (childPID != 0)
-        {
-            int childState = 0;
-            auto pid = waitpid (childPID, &childState, WNOHANG);
-
-            if (pid >= 0 && WIFEXITED (childState))
-            {
-                exitCode = WEXITSTATUS (childState);
-                return (uint32) exitCode;
-            }
-        }
-
-        return 0;
+        return (uint32) jmax (0, exitCode);
     }
 
     int childPID = 0;

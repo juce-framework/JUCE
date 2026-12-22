@@ -127,6 +127,26 @@ public:
             return process.start (StringArray { "/bin/sh", "-c", script });
         };
 
+        beginTest ("The exit code is kept after the process has ended");
+        {
+            ChildProcess process;
+            expect (runScript (process, "exit 5"));
+            expect (process.waitForProcessToFinish (5000));
+            expectEquals ((int) process.getExitCode(), 5);
+
+            expect (! process.isRunning());
+            expectEquals ((int) process.getExitCode(), 5);
+        }
+
+        beginTest ("Asking for the exit code of a running process doesn't change it");
+        {
+            ChildProcess process;
+            expect (runScript (process, "sleep 0.2; exit 5"));
+            expectEquals ((int) process.getExitCode(), 0);
+            expect (process.waitForProcessToFinish (5000));
+            expectEquals ((int) process.getExitCode(), 5);
+        }
+
         beginTest ("The pipe is only closed once");
         {
             auto process = std::make_unique<ChildProcess>();
