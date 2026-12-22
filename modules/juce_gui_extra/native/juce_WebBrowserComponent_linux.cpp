@@ -615,7 +615,7 @@ private:
 
         while (0 < numBytes)
         {
-            const auto bytesWritten = write (channel, data, numBytes);
+            const auto bytesWritten = send (channel, data, numBytes, MSG_NOSIGNAL);
 
             if (bytesWritten < 0)
             {
@@ -1727,7 +1727,8 @@ private:
     {
         int fromChild[2], toChild[2];
 
-        if (pipe2 (fromChild, O_CLOEXEC) != 0)
+        // Unlike a pipe, a socket can be written to without raising SIGPIPE when the other end is closed
+        if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fromChild) != 0)
         {
             jassertfalse;
             return;
@@ -1736,7 +1737,7 @@ private:
         inChannel.reset (fromChild[0]);
         const detail::PosixFileDescriptor childOutChannel { fromChild[1] };
 
-        if (pipe2 (toChild, O_CLOEXEC) != 0)
+        if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, toChild) != 0)
         {
             jassertfalse;
             return;
