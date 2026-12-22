@@ -97,6 +97,7 @@ public:
     }
 
 #undef CLIENT_METHODS
+#undef CLIENT_INTERFACES
 
     JUCE_DECLARE_SINGLETON_INLINE (WaylandClientSymbols, false)
 
@@ -112,7 +113,5 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaylandClientSymbols)
 };
-
-#undef JUCE_GENERATE_WAYLAND_FUNCTION
 
 } // namespace juce
