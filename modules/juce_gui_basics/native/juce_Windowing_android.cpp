@@ -2252,14 +2252,6 @@ private:
 
         enableLayoutInCutout (env, layoutParams);
 
-        if (const auto fieldID = AndroidWindowManagerLayoutParams28.layoutInDisplayCutoutMode)
-        {
-            const jint layoutMode = getAndroidSDKVersion() >= 30
-                                  ? LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                                  : LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            env->SetIntField (layoutParams, fieldID, layoutMode);
-        }
-
         // In split-screen mode these flags seem to go missing, so make sure they're still
         // set. Without these, the navigation bar insets and background may display incorrectly.
         auto flags = env->GetIntField (layoutParams, AndroidWindowManagerLayoutParams.flags);
