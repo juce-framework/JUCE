@@ -162,6 +162,8 @@
 #include "misc/juce_ScopeGuard.cpp"
 #include "network/juce_MACAddress.cpp"
 
+#include "detail/juce_FunctionPointerDestructor.h"
+
 #if ! JUCE_WINDOWS
  #include "native/juce_PosixFileDescriptor.cpp"
  #include "native/juce_SharedCode_posix.h"
@@ -171,7 +173,6 @@
 #endif
 
 #include "zip/juce_zlib.h"
-#include "detail/juce_FunctionPointerDestructor.h"
 #include "network/juce_NamedPipe.cpp"
 #include "network/juce_Socket.cpp"
 #include "network/juce_IPAddress.cpp"

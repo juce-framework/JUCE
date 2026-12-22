@@ -1118,14 +1118,12 @@ public:
 
         if (pipe (pipeHandles) == 0)
         {
+            detail::PosixFileDescriptor readEnd { pipeHandles[0] };
+            const detail::PosixFileDescriptor writeEnd { pipeHandles[1] };
+
             auto result = fork();
 
-            if (result < 0)
-            {
-                close (pipeHandles[0]);
-                close (pipeHandles[1]);
-            }
-            else if (result == 0)
+            if (result == 0)
             {
                 // we're the child process
                 close (pipeHandles[0]);   // close the read handle
@@ -1153,23 +1151,13 @@ public:
                 execvp (exe.toRawUTF8(), argv.getRawDataPointer());
                 _exit (-1);
             }
-            else
+            else if (0 < result)
             {
                 // we're the parent process
                 childPID = result;
-                pipeHandle = pipeHandles[0];
-                close (pipeHandles[1]); // close the write handle
+                pipeHandle = std::move (readEnd);
             }
         }
-    }
-
-    ~ActiveProcess()
-    {
-        if (readHandle != nullptr)
-            fclose (readHandle);
-
-        if (pipeHandle != 0)
-            close (pipeHandle);
     }
 
     bool isRunning() noexcept
@@ -1201,19 +1189,24 @@ public:
         #endif
 
         if (readHandle == nullptr && childPID != 0)
-            readHandle = fdopen (pipeHandle, "r");
+        {
+            readHandle.reset (fdopen (pipeHandle.get(), "r"));
+
+            if (readHandle != nullptr)
+                pipeHandle.release();
+        }
 
         if (readHandle != nullptr)
         {
             for (;;)
             {
-                auto numBytesRead = (int) fread (dest, 1, (size_t) numBytes, readHandle);
+                auto numBytesRead = (int) fread (dest, 1, (size_t) numBytes, readHandle.get());
 
-                if (numBytesRead > 0 || feof (readHandle))
+                if (numBytesRead > 0 || feof (readHandle.get()))
                     return numBytesRead;
 
                 // signal occurred during fread() so try again
-                if (ferror (readHandle) && errno == EINTR)
+                if (ferror (readHandle.get()) && errno == EINTR)
                     continue;
 
                 break;
@@ -1249,9 +1242,9 @@ public:
     }
 
     int childPID = 0;
-    int pipeHandle = 0;
+    detail::PosixFileDescriptor pipeHandle;
     int exitCode = -1;
-    FILE* readHandle = {};
+    std::unique_ptr<FILE, FunctionPointerDestructor<fclose>> readHandle;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActiveProcess)
 };
