@@ -322,6 +322,9 @@
  #include "text/juce_CharPointer_UTF8_test.cpp"
  #include "text/juce_CharPointer_UTF16_test.cpp"
  #include "text/juce_CharPointer_UTF32_test.cpp"
+ #if ! JUCE_WASM
+  #include "threads/juce_DynamicLibrary_test.cpp"
+ #endif
  #if JUCE_MAC || JUCE_IOS
   #include "native/juce_ObjCHelpers_mac_test.mm"
  #endif

@@ -2149,8 +2149,10 @@ struct UiDescriptorLibrary
     UiDescriptorLibrary() = default;
 
     explicit UiDescriptorLibrary (const String& libraryPath)
-        : library (std::make_unique<DynamicLibrary> (libraryPath)),
-          getDescriptor (lv2_shared::wordCast<GetDescriptor> (library->getFunction ("lv2ui_descriptor"))) {}
+        : library (std::make_unique<DynamicLibrary> (libraryPath))
+    {
+        library->loadInto (getDescriptor, "lv2ui_descriptor");
+    }
 
     std::shared_ptr<DynamicLibrary> library;
     GetDescriptor getDescriptor = nullptr;

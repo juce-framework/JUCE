@@ -54,13 +54,7 @@ SymbolBinding<FuncPtr> makeSymbolBinding (FuncPtr& func, const char* name)
 template <typename FuncPtr>
 bool loadSymbols (DynamicLibrary& lib, SymbolBinding<FuncPtr> binding)
 {
-    if (auto* func = lib.getFunction (binding.name))
-    {
-        binding.func = reinterpret_cast<FuncPtr> (func);
-        return true;
-    }
-
-    return false;
+    return lib.loadInto (binding.func, binding.name);
 }
 
 template <typename FuncPtr, typename... Args>

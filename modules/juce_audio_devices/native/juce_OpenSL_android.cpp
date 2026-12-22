@@ -295,7 +295,7 @@ struct OpenSLEngineHolder
 {
     OpenSLEngineHolder()
     {
-        if (auto createEngine = (CreateEngineFunc) slLibrary.getFunction ("slCreateEngine"))
+        if (CreateEngineFunc createEngine = nullptr; slLibrary.loadInto (createEngine, "slCreateEngine"))
         {
             SLObjectItf obj = nullptr;
             auto err = createEngine (&obj, 0, nullptr, 0, nullptr, nullptr);
@@ -1118,7 +1118,7 @@ public:
 
     SLRealtimeThread()
     {
-        if (auto createEngine = (CreateEngineFunc) slLibrary.getFunction ("slCreateEngine"))
+        if (CreateEngineFunc createEngine = nullptr; slLibrary.loadInto (createEngine, "slCreateEngine"))
         {
             SLObjectItf obj = nullptr;
             auto err = createEngine (&obj, 0, nullptr, 0, nullptr, nullptr);
