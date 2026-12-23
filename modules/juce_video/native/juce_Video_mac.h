@@ -430,8 +430,18 @@ private:
                 asset.reset ([[AVURLAsset alloc] initWithURL: nsUrl options: nil]);
                 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
+                const auto generation = ++loadGeneration;
+                const WeakReference<PlayerAsyncInitialiser> safeThis { this };
                 [asset.get() loadValuesAsynchronouslyForKeys: assetKeys.get()
-                                           completionHandler: ^() { checkAllKeysReadyFor (asset.get(), url); }];
+                                           completionHandler: ^()
+                {
+                    if (! MessageManager::callAsync ([safeThis, generation, url]
+                    {
+                        if (safeThis != nullptr && safeThis->loadGeneration == generation)
+                            safeThis->checkAllKeysReadyFor (safeThis->asset.get(), url);
+                    }))
+                        Logger::writeToLog ("Failed to schedule video asset preparation");
+                }];
             }
 
         private:
@@ -500,6 +510,7 @@ private:
             std::unique_ptr<AVPlayerItem, NSObjectDeleter> playerItem;
             std::unique_ptr<NSObject, NSObjectDeleter> playerItemPreparationStatusObserver;
             std::unique_ptr<AVPlayer, NSObjectDeleter> player;
+            uint64 loadGeneration = 0;
 
             //==============================================================================
             void checkAllKeysReadyFor (AVAsset* assetToCheck, const URL& url)
