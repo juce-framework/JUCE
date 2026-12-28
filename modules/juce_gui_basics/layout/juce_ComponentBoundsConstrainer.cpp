@@ -123,7 +123,7 @@ void ComponentBoundsConstrainer::setBoundsForComponent (Component* component,
         const auto globalBounds = component->localAreaToGlobal (targetBounds - component->getPosition());
 
         if (auto* display = Desktop::getInstance().getDisplays().getDisplayForPoint (globalBounds.toFloat().getCentre()))
-            return component->getLocalArea (nullptr, display->userBounds).toNearestInt() + component->getPosition();
+            return component->getLocalArea (nullptr, display->userBounds).getSmallestIntegerContainer() + component->getPosition();
 
         const auto max = std::numeric_limits<int>::max();
         return { max, max };
@@ -131,10 +131,11 @@ void ComponentBoundsConstrainer::setBoundsForComponent (Component* component,
 
     auto border = std::invoke ([&]() -> BorderSize<int>
     {
+        // The frame size is expressed in the coordinates of the peer, the bounds in those of the component
         if (component->getParentComponent() == nullptr)
             if (auto* peer = component->getPeer())
                 if (const auto frameSize = peer->getFrameSizeIfPresent())
-                    return *frameSize;
+                    return frameSize->multipliedBy (1.0 / (double) component->getDesktopScaleFactor());
 
         return {};
     });
