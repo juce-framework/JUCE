@@ -934,7 +934,6 @@ struct SocketTests final : public UnitTest
     void runTest() override
     {
         auto localHost = IPAddress::local();
-        int portNum = 12345;
 
         beginTest ("StreamingSocket");
         {
@@ -945,11 +944,11 @@ struct SocketTests final : public UnitTest
             expect (socketServer.getBoundPort() == -1);
             expect (static_cast<SocketHandle> (socketServer.getRawSocketHandle()) == invalidSocket);
 
-            expect (socketServer.createListener (portNum, localHost.toString()));
+            expect (socketServer.createListener (0, localHost.toString()));
 
             StreamingSocket socket;
 
-            expect (socket.connect (localHost.toString(), portNum));
+            expect (socket.connect (localHost.toString(), socketServer.getBoundPort()));
 
             expect (socket.isConnected() == true);
             expect (socket.getHostName() == localHost.toString());
@@ -997,9 +996,9 @@ struct SocketTests final : public UnitTest
             expect (socket.getBoundPort() == -1);
             expect (static_cast<SocketHandle> (socket.getRawSocketHandle()) != invalidSocket);
 
-            expect (socket.bindToPort (portNum, localHost.toString()));
+            expect (socket.bindToPort (0, localHost.toString()));
 
-            expect (socket.getBoundPort() == portNum);
+            expect (socket.getBoundPort() > 0);
             expect (static_cast<SocketHandle> (socket.getRawSocketHandle()) != invalidSocket);
 
             socket.shutdown();
@@ -1026,7 +1025,7 @@ struct SocketTests final : public UnitTest
         beginTest ("DatagramSocket doesn't send to an empty host name");
         {
             DatagramSocket socket;
-            expectEquals (socket.write ({}, portNum, "x", 1), -1);
+            expectEquals (socket.write ({}, 12345, "x", 1), -1);
         }
 
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX || JUCE_BSD
