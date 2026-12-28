@@ -671,7 +671,7 @@ void Path::addBubble (Rectangle<float> bodyArea,
                                          jmin (halfH - 1.0f, cornerSizeH + arrowBaseWidth));
 
     if (Rectangle<float> (targetLimit.getX(), maximumArea.getY(),
-                          targetLimit.getWidth(), bodyArea.getY() - maximumArea.getY()).contains (arrowTip))
+                          targetLimit.getWidth(), bodyArea.getY() - maximumArea.getY()).containsIncludingEdges (arrowTip))
     {
         lineTo (arrowTip.x - arrowBaseWidth, bodyArea.getY());
         lineTo (arrowTip.x, arrowTip.y);
@@ -682,7 +682,7 @@ void Path::addBubble (Rectangle<float> bodyArea,
     addArc (bodyArea.getRight() - cornerSizeW2, bodyArea.getY(), cornerSizeW2, cornerSizeH2, 0, MathConstants<float>::halfPi);
 
     if (Rectangle<float> (bodyArea.getRight(), targetLimit.getY(),
-                          maximumArea.getRight() - bodyArea.getRight(), targetLimit.getHeight()).contains (arrowTip))
+                          maximumArea.getRight() - bodyArea.getRight(), targetLimit.getHeight()).containsIncludingEdges (arrowTip))
     {
         lineTo (bodyArea.getRight(), arrowTip.y - arrowBaseWidth);
         lineTo (arrowTip.x, arrowTip.y);
@@ -693,7 +693,7 @@ void Path::addBubble (Rectangle<float> bodyArea,
     addArc (bodyArea.getRight() - cornerSizeW2, bodyArea.getBottom() - cornerSizeH2, cornerSizeW2, cornerSizeH2, MathConstants<float>::halfPi, MathConstants<float>::pi);
 
     if (Rectangle<float> (targetLimit.getX(), bodyArea.getBottom(),
-                          targetLimit.getWidth(), maximumArea.getBottom() - bodyArea.getBottom()).contains (arrowTip))
+                          targetLimit.getWidth(), maximumArea.getBottom() - bodyArea.getBottom()).containsIncludingEdges (arrowTip))
     {
         lineTo (arrowTip.x + arrowBaseWidth, bodyArea.getBottom());
         lineTo (arrowTip.x, arrowTip.y);
@@ -704,7 +704,7 @@ void Path::addBubble (Rectangle<float> bodyArea,
     addArc (bodyArea.getX(), bodyArea.getBottom() - cornerSizeH2, cornerSizeW2, cornerSizeH2, MathConstants<float>::pi, MathConstants<float>::pi * 1.5f);
 
     if (Rectangle<float> (maximumArea.getX(), targetLimit.getY(),
-                          bodyArea.getX() - maximumArea.getX(), targetLimit.getHeight()).contains (arrowTip))
+                          bodyArea.getX() - maximumArea.getX(), targetLimit.getHeight()).containsIncludingEdges (arrowTip))
     {
         lineTo (bodyArea.getX(), arrowTip.y + arrowBaseWidth);
         lineTo (arrowTip.x, arrowTip.y);
@@ -1527,5 +1527,55 @@ bool Path::Iterator::next() noexcept
 }
 
 #undef JUCE_CHECK_COORDS_ARE_VALID
+
+//==============================================================================
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+class PathTests final : public UnitTest
+{
+public:
+    PathTests() : UnitTest ("Path", UnitTestCategories::graphics) {}
+
+    void runTest() override
+    {
+        const Rectangle<float> body (20.0f, 30.0f, 100.0f, 60.0f);
+        const auto arrowLength = 15.0f;
+        const auto maximumArea = body.expanded (arrowLength);
+        const auto cornerSize = 5.0f;
+        const auto arrowBaseWidth = 10.0f;
+
+        const auto getBubbleBounds = [&] (Point<float> arrowTip)
+        {
+            Path bubble;
+            bubble.addBubble (body, maximumArea, arrowTip, cornerSize, arrowBaseWidth);
+            return bubble.getBounds();
+        };
+
+        const auto getTipsOnEdgesOf = [&] (Rectangle<float> area)
+        {
+            return std::array { Point<float> (body.getCentreX(), area.getY()),
+                                Point<float> (area.getRight(), body.getCentreY()),
+                                Point<float> (body.getCentreX(), area.getBottom()),
+                                Point<float> (area.getX(), body.getCentreY()) };
+        };
+
+        testCase ("addBubble() draws an arrow to a tip on any edge of the maximum area", [&]
+        {
+            for (const auto& tip : getTipsOnEdgesOf (maximumArea))
+                expect (getBubbleBounds (tip).containsIncludingEdges (tip));
+        });
+
+        testCase ("addBubble() draws no arrow to a tip outside the maximum area", [&]
+        {
+            for (const auto& tip : getTipsOnEdgesOf (maximumArea.expanded (1.0f)))
+                expect (! getBubbleBounds (tip).containsIncludingEdges (tip));
+        });
+    }
+};
+
+static PathTests pathTests;
+
+#endif
 
 } // namespace juce
