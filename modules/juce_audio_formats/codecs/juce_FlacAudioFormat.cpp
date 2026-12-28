@@ -66,6 +66,8 @@ public:
         lengthInSamples = 0;
         decoder = FLAC__stream_decoder_new();
 
+        FLAC__stream_decoder_set_metadata_respond (decoder, FLAC__METADATA_TYPE_VORBIS_COMMENT);
+
         ok = FLAC__stream_decoder_init_stream (decoder,
                                                readCallback_, seekCallback_, tellCallback_, lengthCallback_,
                                                eofCallback_, writeCallback_, metadataCallback_, errorCallback_,
@@ -104,6 +106,17 @@ public:
         numChannels = info.channels;
 
         reservoir.setSize ((int) numChannels, 2 * (int) info.max_blocksize, false, false, true);
+    }
+
+    void useMetadata (const FLAC__StreamMetadata_VorbisComment& comments)
+    {
+        for (const auto& entry : Span { comments.comments, comments.num_comments })
+        {
+            const auto text = String::fromUTF8 (reinterpret_cast<const char*> (entry.entry), (int) entry.length);
+
+            if (const auto separator = text.indexOfChar ('='); separator > 0)
+                metadataValues.set (text.substring (0, separator), text.substring (separator + 1));
+        }
     }
 
     bool readSampleData (ChannelsSlice& destChannels, int64 startSampleInFile) override
@@ -239,7 +252,12 @@ public:
                                    const FLAC__StreamMetadata* metadata,
                                    void* client_data)
     {
-        static_cast<FlacReader*> (client_data)->useMetadata (metadata->data.stream_info);
+        auto& reader = *static_cast<FlacReader*> (client_data);
+
+        if (metadata->type == FLAC__METADATA_TYPE_STREAMINFO)
+            reader.useMetadata (metadata->data.stream_info);
+        else if (metadata->type == FLAC__METADATA_TYPE_VORBIS_COMMENT)
+            reader.useMetadata (metadata->data.vorbis_comment);
     }
 
     static void errorCallback_ (const FLAC__StreamDecoder*, FLAC__StreamDecoderErrorStatus, void*)
