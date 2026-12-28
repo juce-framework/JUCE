@@ -572,7 +572,14 @@ public:
     }
 
     //==============================================================================
-    /** Returns the nearest point to the specified point that lies within this rectangle. */
+    /** Returns the nearest point to the specified point that lies inside this rectangle or
+        on one of its edges.
+
+        The result can lie on the right or bottom edge, both of which are outside the
+        rectangle.
+
+        @see contains, containsIncludingEdges
+    */
     Point<ValueType> getConstrainedPoint (Point<ValueType> point) const noexcept
     {
         return { jlimit (pos.x, pos.x + w, point.x),
@@ -629,19 +636,47 @@ public:
     /** Returns true if the two rectangles are not identical. */
     bool operator!= (const Rectangle& other) const noexcept     { return ! operator== (other); }
 
-    /** Returns true if this coordinate is inside the rectangle. */
+    /** Returns true if this coordinate is inside the rectangle.
+
+        The left and top edges are inside the rectangle and the right and bottom edges are
+        outside it, so a coordinate on the edge shared by two adjacent rectangles is inside
+        only one of them.
+
+        @see containsIncludingEdges
+    */
     bool contains (ValueType xCoord, ValueType yCoord) const noexcept
     {
         return xCoord >= pos.x && yCoord >= pos.y && xCoord < pos.x + w && yCoord < pos.y + h;
     }
 
-    /** Returns true if this coordinate is inside the rectangle. */
+    /** Returns true if this coordinate is inside the rectangle.
+
+        The left and top edges are inside the rectangle and the right and bottom edges are
+        outside it, so a coordinate on the edge shared by two adjacent rectangles is inside
+        only one of them.
+
+        @see containsIncludingEdges
+    */
     bool contains (Point<ValueType> point) const noexcept
     {
         return point.x >= pos.x && point.y >= pos.y && point.x < pos.x + w && point.y < pos.y + h;
     }
 
-    /** Returns true if this other rectangle is completely inside this one. */
+    /** Returns true if this coordinate is inside the rectangle or on one of its edges.
+
+        @see contains, getConstrainedPoint
+    */
+    bool containsIncludingEdges (Point<ValueType> point) const noexcept
+    {
+        return pos.x <= point.x && point.x <= pos.x + w
+            && pos.y <= point.y && point.y <= pos.y + h;
+    }
+
+    /** Returns true if this other rectangle is completely inside this one.
+
+        The other rectangle's edges can lie on this rectangle's edges, so a rectangle
+        contains itself.
+    */
     bool contains (Rectangle other) const noexcept
     {
         return pos.x <= other.pos.x && pos.y <= other.pos.y

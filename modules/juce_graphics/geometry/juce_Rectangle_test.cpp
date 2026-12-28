@@ -52,6 +52,65 @@ struct RectangleUnitTest final : public UnitTest
             const Rectangle<int> c (1, 2, 3, 4);
             expect (Rectangle<int>::fromString (c.toString()) == c);
         }
+
+        beginTest ("contains() treats the right and bottom edges as outside the rectangle");
+        {
+            const Rectangle<int> r (2, 3, 10, 20);
+
+            expect (r.contains (r.getTopLeft()));
+            expect (! r.contains (r.getTopRight()));
+            expect (! r.contains (r.getBottomLeft()));
+            expect (! r.contains (r.getBottomRight()));
+            expect (r.contains (r.getRight() - 1, r.getBottom() - 1));
+        }
+
+        beginTest ("A point on the edge shared by two rectangles is inside only one of them");
+        {
+            const Rectangle<float> left (0.0f, 0.0f, 10.0f, 10.0f);
+            const auto right = left.withX (left.getRight());
+            const Point<float> onSharedEdge (left.getRight(), left.getCentreY());
+
+            expect (! left.contains (onSharedEdge));
+            expect (right.contains (onSharedEdge));
+        }
+
+        beginTest ("A rectangle contains itself and rectangles that share its edges");
+        {
+            const Rectangle<float> outer (0.0f, 0.0f, 10.0f, 10.0f);
+            const auto inner = outer.withTrimmedLeft (5.0f);
+
+            expect (outer.contains (outer));
+            expect (outer.contains (inner));
+            expect (! inner.contains (outer));
+        }
+
+        beginTest ("containsIncludingEdges() accepts points on every edge");
+        {
+            const Rectangle<float> r (2.0f, 3.0f, 10.0f, 20.0f);
+            const auto step = 0.5f;
+
+            for (const auto& corner : { r.getTopLeft(), r.getTopRight(), r.getBottomLeft(), r.getBottomRight() })
+                expect (r.containsIncludingEdges (corner));
+
+            expect (r.containsIncludingEdges (r.getCentre()));
+
+            expect (! r.containsIncludingEdges (r.getTopLeft().translated (-step, 0.0f)));
+            expect (! r.containsIncludingEdges (r.getTopLeft().translated (0.0f, -step)));
+            expect (! r.containsIncludingEdges (r.getBottomRight().translated (step, 0.0f)));
+            expect (! r.containsIncludingEdges (r.getBottomRight().translated (0.0f, step)));
+        }
+
+        beginTest ("getConstrainedPoint() returns the nearest point inside the rectangle or on one of its edges");
+        {
+            const Rectangle<int> r (2, 3, 10, 20);
+            const auto outside = r.expanded (5);
+
+            expect (r.getConstrainedPoint (outside.getTopLeft()) == r.getTopLeft());
+            expect (r.getConstrainedPoint (outside.getTopRight()) == r.getTopRight());
+            expect (r.getConstrainedPoint (outside.getBottomLeft()) == r.getBottomLeft());
+            expect (r.getConstrainedPoint (outside.getBottomRight()) == r.getBottomRight());
+            expect (r.getConstrainedPoint (r.getCentre()) == r.getCentre());
+        }
     }
 };
 
