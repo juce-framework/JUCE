@@ -1170,7 +1170,8 @@ int TextEditor::getTextIndexAt (const Point<int> pt) const
 
 int TextEditor::getCharIndexForPoint (const Point<int> point) const
 {
-    return getTextIndexAt (isMultiLine() ? point : getTextBounds ({ 0, getTotalNumChars() }).getBounds().getConstrainedPoint (point));
+    const auto y = isMultiLine() ? point.y : getTextBounds ({ 0, getTotalNumChars() }).getBounds().getCentreY();
+    return getTextIndexAt (point.x, y);
 }
 
 void TextEditor::insertTextAtCaret (const String& t)
@@ -2432,5 +2433,50 @@ std::unique_ptr<AccessibilityHandler> TextEditor::createAccessibilityHandler()
 {
     return std::make_unique<EditorAccessibilityHandler> (*this);
 }
+
+//==============================================================================
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+struct TextEditorTests final : public UnitTest
+{
+    TextEditorTests()
+        : UnitTest ("TextEditor", UnitTestCategories::gui)
+    {}
+
+    void runTest() override
+    {
+        ScopedJuceInitialiser_GUI libraryInitialiser;
+        const MessageManagerLock mml;
+
+        testCase ("A single-line editor finds the same character above, on and below its line of text", [&]
+        {
+            if (Font::getDefaultTypefaceForFont (FontOptions{}) == nullptr)
+            {
+                DBG ("Skipping test: No default typeface found!");
+                return;
+            }
+
+            TextEditor editor;
+            editor.setSize (200, 40);
+            editor.setText ("A line of text", false);
+
+            const auto textBounds = editor.getTextBounds ({ 0, editor.getTotalNumChars() }).getBounds();
+            const auto x = textBounds.getCentreX();
+            const auto distance = 10;
+            const auto indexOnLine = editor.getCharIndexForPoint ({ x, textBounds.getCentreY() });
+
+            expect (0 < indexOnLine && indexOnLine < editor.getTotalNumChars());
+
+            for (const auto y : { textBounds.getY() - distance, textBounds.getY(),
+                                  textBounds.getBottom(), textBounds.getBottom() + distance })
+                expectEquals (editor.getCharIndexForPoint ({ x, y }), indexOnLine);
+        });
+    }
+};
+
+static TextEditorTests textEditorTests;
+
+#endif
 
 } // namespace juce
