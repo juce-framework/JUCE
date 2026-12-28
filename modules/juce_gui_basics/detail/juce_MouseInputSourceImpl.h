@@ -481,8 +481,15 @@ public:
             {
                 // when released, return the mouse to within the component's bounds
                 if (auto* current = getComponentUnderMouse())
-                    setScreenPosition (current->getScreenBounds().toFloat()
-                                              .getConstrainedPoint (SH::unscaledScreenPosToScaled (lastPointerState.position)));
+                {
+                    // A point on the right or bottom edge of the bounds is outside the component
+                    const auto area = current->getLocalBounds().withTrimmedRight (1).withTrimmedBottom (1).toFloat();
+                    const auto localPos = SH::screenPosToLocalPos (*current, lastPointerState.position);
+                    const auto constrainedPos = area.getConstrainedPoint (localPos);
+
+                    if (constrainedPos != localPos)
+                        setScreenPosition (current->localPointToGlobal (constrainedPos));
+                }
             }
 
             isUnboundedMouseModeOn = enable;
