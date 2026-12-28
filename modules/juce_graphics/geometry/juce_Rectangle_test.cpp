@@ -111,6 +111,22 @@ struct RectangleUnitTest final : public UnitTest
             expect (r.getConstrainedPoint (outside.getBottomRight()) == r.getBottomRight());
             expect (r.getConstrainedPoint (r.getCentre()) == r.getCentre());
         }
+
+        beginTest ("A line along any edge of a rectangle intersects it");
+        {
+            const Rectangle<float> r (2.0f, 3.0f, 10.0f, 20.0f);
+            const auto margin = 1.0f;
+            const auto inset = r.reduced (margin);
+            const auto outside = r.expanded (margin);
+
+            expect (r.intersects (Line<float> ({ inset.getX(), r.getY() },      { inset.getRight(), r.getY() })));
+            expect (r.intersects (Line<float> ({ r.getRight(), inset.getY() },  { r.getRight(), inset.getBottom() })));
+            expect (r.intersects (Line<float> ({ inset.getX(), r.getBottom() }, { inset.getRight(), r.getBottom() })));
+            expect (r.intersects (Line<float> ({ r.getX(), inset.getY() },      { r.getX(), inset.getBottom() })));
+
+            expect (! r.intersects (Line<float> ({ outside.getRight(), inset.getY() },  { outside.getRight(), inset.getBottom() })));
+            expect (! r.intersects (Line<float> ({ inset.getX(), outside.getBottom() }, { inset.getRight(), outside.getBottom() })));
+        }
     }
 };
 
