@@ -4,6 +4,42 @@
 
 ## Change
 
+GlyphArrangement::addFittedText() and Graphics::drawFittedText() now limit text
+containing line breaks to the maximum number of lines, and add an ellipsis
+when text is left out, as their documentation says and as they already did for
+text without line breaks. Text containing line breaks previously used as many
+lines as it needed, ignoring the maximum number of lines.
+
+Similarly, GlyphArrangement::addCurtailedLineOfText() and Graphics::drawText()
+now add an ellipsis, when asked to use one, if the text following a line break
+is left out.
+
+**Possible Issues**
+
+Text containing line breaks that needs more lines than the maximum number of
+lines is now truncated with an ellipsis, where it was previously drawn in full,
+usually extending outside the given area. Graphics::drawText() with
+useEllipsesIfTooBig set to true now draws an ellipsis after the first line of
+text containing line breaks, which was previously cut off at the line break
+without any indication.
+
+**Workaround**
+
+Pass a maximum number of lines that is large enough to hold the text, or use
+Graphics::drawMultiLineText() or a TextLayout to draw text without a line
+limit.
+
+**Rationale**
+
+The maximum number of lines was silently ignored as soon as the text contained
+a line break, so the same call could keep text within its area or draw it far
+outside, depending only on the content of the string. Label, for example,
+passes the number of lines that fit in its text area, but drew multi-line text
+that didn't fit outside of that area.
+
+
+## Change
+
 JSON::parse() and JSON::fromString() now read integers that don't fit in an
 int64 as the nearest double, or as (+/-)inf if they are too large for a double.
 They previously overflowed, which usually produced an unrelated int or int64.

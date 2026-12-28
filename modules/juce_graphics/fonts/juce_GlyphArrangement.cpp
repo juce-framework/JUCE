@@ -294,6 +294,8 @@ static auto createFittedText (const Font& f,
                             .withHeight (height)
                             .withJustification (layout)
                             .withFont (f)
+                            .withMaxNumLines (jmax (1, maximumLines))
+                            .withEllipsis()
                             .withTrailingWhitespacesShouldFit (false) };
 
         return st;
@@ -770,5 +772,183 @@ int GlyphArrangement::findGlyphIndexAt (float x, float y) const
 
     return -1;
 }
+
+//==============================================================================
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+class GlyphArrangementTests final : public UnitTest
+{
+public:
+    GlyphArrangementTests() : UnitTest ("GlyphArrangement", UnitTestCategories::fonts) {}
+
+    void runTest() override
+    {
+        const Span data { FontBinaryData::Karla_Regular_Typo_On_Offsets_Off };
+        const auto face = Typeface::createSystemTypefaceFor (data.data(), data.size());
+        const Font font { FontOptions { face }.withHeight (14.0f) };
+
+        const auto ellipsisGlyph = [&]
+        {
+            GlyphArrangement ga;
+            ga.addLineOfText (font, String::charToString ((juce_wchar) 0x2026), 0.0f, 0.0f);
+            return ga.getGlyph (0).getGlyphIndex();
+        }();
+
+        constexpr auto width = 200.0f;
+        constexpr auto height = 40.0f;
+
+        const auto addFittedText = [&] (const String& text,
+                                        int maximumLines,
+                                        Justification justification = Justification::topLeft)
+        {
+            GlyphArrangement ga;
+            ga.addFittedText (font, text, 0.0f, 0.0f, width, height, justification, maximumLines);
+            return ga;
+        };
+
+        const auto getNumLines = [] (const GlyphArrangement& ga)
+        {
+            std::set<float> baselines;
+
+            for (const auto& glyph : ga)
+                baselines.insert (glyph.getBaselineY());
+
+            return (int) baselines.size();
+        };
+
+        const auto containsEllipsis = [&] (const GlyphArrangement& ga)
+        {
+            return std::any_of (ga.begin(), ga.end(), [&] (const auto& glyph)
+            {
+                return glyph.getGlyphIndex() == ellipsisGlyph;
+            });
+        };
+
+        const auto endsWithEllipsis = [&] (const GlyphArrangement& ga)
+        {
+            return ga.getNumGlyphs() > 0
+                   && ga.getGlyph (ga.getNumGlyphs() - 1).getGlyphIndex() == ellipsisGlyph;
+        };
+
+        const auto getVisibleText = [&] (const GlyphArrangement& ga)
+        {
+            String result;
+
+            for (const auto& glyph : ga)
+                if (glyph.getGlyphIndex() != ellipsisGlyph && ! CharacterFunctions::isWhitespace (glyph.getCharacter()))
+                    result << String::charToString (glyph.getCharacter());
+
+            return result;
+        };
+
+        // Trailing whitespace is allowed to extend beyond the width, so only visible glyphs are
+        // checked
+        const auto isInsideBounds = [&] (const GlyphArrangement& ga)
+        {
+            return Rectangle { width, height }.contains (ga.getBoundingBox (0, -1, false));
+        };
+
+        beginTest ("addFittedText limits text containing line breaks to maximumLines");
+        {
+            const auto ga = addFittedText ("one\ntwo\nthree\nfour", 2);
+
+            expectEquals (getNumLines (ga), 2);
+            expect (isInsideBounds (ga));
+        }
+
+        beginTest ("addFittedText adds an ellipsis when lines after a line break are left out");
+        {
+            for (const auto justification : { Justification::topLeft,
+                                              Justification::centred,
+                                              Justification::bottomRight })
+            {
+                const auto ga = addFittedText ("one\ntwo\nthree\nfour", 2, justification);
+
+                expectEquals (getNumLines (ga), 2);
+                expect (isInsideBounds (ga));
+                expect (endsWithEllipsis (ga));
+                expectEquals (getVisibleText (ga), String ("onetwo"));
+            }
+        }
+
+        beginTest ("addFittedText adds an ellipsis when lines after a CRLF line break are left out");
+        {
+            const auto ga = addFittedText ("one\r\ntwo\r\nthree", 2);
+
+            expectEquals (getNumLines (ga), 2);
+            expect (isInsideBounds (ga));
+            expect (endsWithEllipsis (ga));
+            expectEquals (getVisibleText (ga), String ("onetwo"));
+        }
+
+        beginTest ("addFittedText limits text containing line breaks to a single line");
+        {
+            for (const auto maximumLines : { 0, 1 })
+            {
+                const auto ga = addFittedText ("one\ntwo", maximumLines);
+
+                expectEquals (getNumLines (ga), 1);
+                expect (isInsideBounds (ga));
+                expect (endsWithEllipsis (ga));
+                expectEquals (getVisibleText (ga), String ("one"));
+            }
+        }
+
+        beginTest ("addFittedText limits wrapped text containing line breaks to maximumLines");
+        {
+            const auto ga = addFittedText ("Title\nThe quick brown fox jumps over the lazy dog and then keeps running", 2);
+
+            expectEquals (getNumLines (ga), 2);
+            expect (isInsideBounds (ga));
+            expect (containsEllipsis (ga));
+        }
+
+        beginTest ("addFittedText doesn't change text containing line breaks that fits within maximumLines");
+        {
+            for (const auto maximumLines : { 2, 3 })
+            {
+                const auto ga = addFittedText ("one\ntwo", maximumLines);
+
+                expectEquals (getNumLines (ga), 2);
+                expect (! containsEllipsis (ga));
+                expectEquals (getVisibleText (ga), String ("onetwo"));
+            }
+        }
+
+        beginTest ("addFittedText doesn't add an ellipsis when only whitespace is left out");
+        {
+            const auto ga = addFittedText ("one\ntwo\n\n \n", 2);
+
+            expectEquals (getNumLines (ga), 2);
+            expect (! containsEllipsis (ga));
+            expectEquals (getVisibleText (ga), String ("onetwo"));
+        }
+
+        beginTest ("addCurtailedLineOfText adds an ellipsis when the text following a line break is left out");
+        {
+            GlyphArrangement ga;
+            ga.addCurtailedLineOfText (font, "one\ntwo", 0.0f, 0.0f, width, true);
+
+            expectEquals (getNumLines (ga), 1);
+            expect (endsWithEllipsis (ga));
+            expectEquals (getVisibleText (ga), String ("one"));
+        }
+
+        beginTest ("addCurtailedLineOfText doesn't add an ellipsis when not asked to");
+        {
+            GlyphArrangement ga;
+            ga.addCurtailedLineOfText (font, "one\ntwo", 0.0f, 0.0f, width, false);
+
+            expectEquals (getNumLines (ga), 1);
+            expect (! containsEllipsis (ga));
+            expectEquals (getVisibleText (ga), String ("one"));
+        }
+    }
+};
+
+static GlyphArrangementTests glyphArrangementTests;
+
+#endif
 
 } // namespace juce
