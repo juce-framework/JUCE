@@ -694,10 +694,12 @@ public:
             && other.w > ValueType() && other.h > ValueType();
     }
 
-    /** Returns true if any part of the given line lies inside this rectangle. */
+    /** Returns true if any part of the given line lies inside this rectangle or on one of
+        its edges.
+    */
     bool intersects (const Line<ValueType>& line) const noexcept
     {
-        return contains (line.getStart()) || contains (line.getEnd())
+        return containsIncludingEdges (line.getStart()) || containsIncludingEdges (line.getEnd())
                 || line.intersects (Line<ValueType> (getTopLeft(),     getTopRight()))
                 || line.intersects (Line<ValueType> (getTopRight(),    getBottomRight()))
                 || line.intersects (Line<ValueType> (getBottomRight(), getBottomLeft()))
