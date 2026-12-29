@@ -115,6 +115,7 @@ public:
             addMetadataItem (comment, "DATE",        OggVorbisAudioFormat::id3date);
             addMetadataItem (comment, "GENRE",       OggVorbisAudioFormat::id3genre);
             addMetadataItem (comment, "TRACKNUMBER", OggVorbisAudioFormat::id3trackNumber);
+            addMetadataItem (comment, "COPYRIGHT",   "copyright");
 
             lengthInSamples = (uint32) ov_pcm_total (&ovFile, -1);
             numChannels = (unsigned int) info->channels;
@@ -293,7 +294,8 @@ public:
                                                              { OggVorbisAudioFormat::id3comment,     "COMMENT" },
                                                              { OggVorbisAudioFormat::id3date,        "DATE" },
                                                              { OggVorbisAudioFormat::id3genre,       "GENRE" },
-                                                             { OggVorbisAudioFormat::id3trackNumber, "TRACKNUMBER" } };
+                                                             { OggVorbisAudioFormat::id3trackNumber, "TRACKNUMBER" },
+                                                             { "copyright",                         "COPYRIGHT" } };
 
         for (const auto& [key, tag] : tags)
             if (const auto it = metadata.find (key); it != metadata.end() && it->second.isNotEmpty())
