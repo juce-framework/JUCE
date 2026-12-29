@@ -218,6 +218,7 @@ bool InterprocessConnection::sendMessage (const MemoryBlock& message)
     messageData.copyFrom (messageHeader, 0, sizeof (messageHeader));
     messageData.copyFrom (message.getData(), sizeof (messageHeader), message.getSize());
 
+    const ScopedLock messageLock (messageWriteLock);
     return writeData (messageData.getData(), (int) messageData.getSize()) == (int) messageData.getSize();
 }
 
@@ -380,8 +381,14 @@ bool InterprocessConnection::readNextMessage()
                 bytesInMessage -= bytesIn;
             }
 
-            if (bytesRead >= 0)
-                deliverDataInt (messageData);
+            if (bytesInMessage != 0)
+            {
+                deletePipeAndSocket();
+                connectionLostInt();
+                return false;
+            }
+
+            deliverDataInt (messageData);
         }
 
         return true;

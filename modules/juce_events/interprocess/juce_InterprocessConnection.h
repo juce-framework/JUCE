@@ -204,6 +204,7 @@ public:
 private:
     //==============================================================================
     ReadWriteLock pipeAndSocketLock;
+    CriticalSection messageWriteLock;
     std::unique_ptr<StreamingSocket> socket;
     std::unique_ptr<NamedPipe> pipe;
     bool callbackConnectionState = false;
