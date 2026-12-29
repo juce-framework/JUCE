@@ -707,6 +707,7 @@ namespace WavFileHelpers
             WavAudioFormat::riffInfoFirstLanguage,
             WavAudioFormat::riffInfoFourthLanguage,
             WavAudioFormat::riffInfoGenre,
+            "IGNR",
             WavAudioFormat::riffInfoKeywords,
             WavAudioFormat::riffInfoLanguage,
             WavAudioFormat::riffInfoLength,
