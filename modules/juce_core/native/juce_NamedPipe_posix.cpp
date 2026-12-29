@@ -276,7 +276,14 @@ bool NamedPipe::openInternal (const String& pipeName, bool createPipe, bool must
     auto file = pipeName;
 
     if (! File::isAbsolutePath (file))
-        file = "/tmp/" + File::createLegalFileName (file);
+    {
+        auto directory = SystemStats::getEnvironmentVariable ("TMPDIR", {});
+
+        if (! File::isAbsolutePath (directory))
+            directory = "/tmp";
+
+        file = File (directory).getChildFile (File::createLegalFileName (file)).getFullPathName();
+    }
 
     pimpl.reset (new Pimpl (file, createPipe));
    #endif
