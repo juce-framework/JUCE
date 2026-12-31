@@ -736,13 +736,14 @@ struct iOSAudioIODevice::Pimpl final : public AsyncUpdater
     {
         stop();
 
-        if (isRunning)
+        // An interruption clears isRunning, but leaves the audio unit in place
+        if (isRunning || audioUnit != nullptr)
         {
             isRunning = false;
 
             if (audioUnit != nullptr)
             {
-                AudioOutputUnitStart (audioUnit);
+                AudioOutputUnitStop (audioUnit);
                 AudioComponentInstanceDispose (audioUnit);
                 audioUnit = nullptr;
             }
@@ -765,19 +766,16 @@ struct iOSAudioIODevice::Pimpl final : public AsyncUpdater
 
     void stop()
     {
-        if (isRunning)
+        AudioIODeviceCallback* lastCallback;
+
         {
-            AudioIODeviceCallback* lastCallback;
-
-            {
-                const ScopedLock sl (callbackLock);
-                lastCallback = callback;
-                callback = nullptr;
-            }
-
-            if (lastCallback != nullptr)
-                lastCallback->audioDeviceStopped();
+            const ScopedLock sl (callbackLock);
+            lastCallback = callback;
+            callback = nullptr;
         }
+
+        if (lastCallback != nullptr)
+            lastCallback->audioDeviceStopped();
     }
 
     bool setAudioPreprocessingEnabled (bool enable)
