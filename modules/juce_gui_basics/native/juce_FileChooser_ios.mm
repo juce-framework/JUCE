@@ -115,6 +115,7 @@ public:
             {
                 [[maybe_unused]] auto desc = [err localizedDescription];
                 jassertfalse;
+                strong->passResultsToInitiator ({});
                 return;
             }
 
