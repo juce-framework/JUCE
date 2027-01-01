@@ -1650,6 +1650,10 @@ private:
             sendMidi ((int64_t) (timestamp->mSampleTime + 0.5), frameCount);
         }
 
+        // pulling silent inputs sets this flag, but the output may not be silent
+        if (actionFlags != nullptr)
+            *actionFlags &= ~kAudioUnitRenderAction_OutputIsSilence;
+
         // copy back
         if (outputBusNumber < numProcessorBusesOut && outputData != nullptr)
             audioBuffer.get ((int) outputBusNumber, *outputData, mapper.get (false, (int) outputBusNumber));
