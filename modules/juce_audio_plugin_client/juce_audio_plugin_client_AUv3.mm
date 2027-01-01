@@ -550,7 +550,9 @@ public:
 
         auto sampleRate = [&]
         {
-            for (auto* buffer : { inputBusses.get(), outputBusses.get() })
+            // Hosts may leave an input that they don't connect, such as a sidechain, at its
+            // default format, so the output takes precedence.
+            for (auto* buffer : { outputBusses.get(), inputBusses.get() })
                 if ([buffer count] > 0)
                     return [[[buffer objectAtIndexedSubscript: 0] format] sampleRate];
 
