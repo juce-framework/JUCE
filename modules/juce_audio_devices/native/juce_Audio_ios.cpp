@@ -54,6 +54,9 @@ struct AudioSessionHolder
     void handleStatusChange (bool enabled, const char* reason) const;
     void handleRouteChange (AVAudioSessionRouteChangeReason reason);
 
+    // Route changes are reported on a secondary thread. When a device's callbackLock is also
+    // needed, this must be taken first.
+    CriticalSection activeLock;
     Array<iOSAudioIODevice::Pimpl*> activeDevices;
     Array<iOSAudioIODeviceType*> activeDeviceTypes;
 
@@ -357,12 +360,16 @@ struct iOSAudioIODevice::Pimpl final : public AsyncUpdater
         channelData.reconfigure ({}, {});
         setAudioSessionActive (false);
 
+        const ScopedLock sl (sessionHolder->activeLock);
         sessionHolder->activeDevices.add (this);
     }
 
     ~Pimpl() override
     {
-        sessionHolder->activeDevices.removeFirstMatchingValue (this);
+        {
+            const ScopedLock sl (sessionHolder->activeLock);
+            sessionHolder->activeDevices.removeFirstMatchingValue (this);
+        }
 
         close();
     }
@@ -1686,11 +1693,13 @@ void iOSAudioIODevice::switchApplication()                          { return pim
 iOSAudioIODeviceType::iOSAudioIODeviceType()
     : AudioIODeviceType (iOSAudioDeviceName)
 {
+    const ScopedLock sl (sessionHolder->activeLock);
     sessionHolder->activeDeviceTypes.add (this);
 }
 
 iOSAudioIODeviceType::~iOSAudioIODeviceType()
 {
+    const ScopedLock sl (sessionHolder->activeLock);
     sessionHolder->activeDeviceTypes.removeFirstMatchingValue (this);
 }
 
@@ -1722,12 +1731,16 @@ AudioSessionHolder::~AudioSessionHolder()   { [nativeSession release]; }
 
 void AudioSessionHolder::handleStatusChange (bool enabled, const char* reason) const
 {
+    const ScopedLock sl (activeLock);
+
     for (auto device: activeDevices)
         device->handleStatusChange (enabled, reason);
 }
 
 void AudioSessionHolder::handleRouteChange (AVAudioSessionRouteChangeReason reason)
 {
+    const ScopedLock sl (activeLock);
+
     for (auto device: activeDevices)
         device->handleRouteChange (reason);
 
